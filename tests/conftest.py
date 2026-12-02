@@ -472,18 +472,6 @@ def intel_search_body(items=None, *, query="ransomware targeting healthcare",
     }
 
 
-# ---------------------------------------------------------------------------
-# Capability discovery.
-#
-# Captured on 2026-12-02 from GET /v2/capabilities against a local apiv2 for an
-# account with the infrastructure feed connected: _CAPTURED_CAPABILITIES from
-# threat-investigator 7cc56469, the change that adds ``enrichments``, and
-# _CAPTURED_OLDER_CAPABILITIES from e1767b04, the release before it -- the
-# shape the hosted API sends until that change deploys. ``operations`` is
-# trimmed to two entries; every other key is verbatim. Re-capture from the
-# hosted API once the change is live.
-# ---------------------------------------------------------------------------
-
 _CAPTURED_CAPABILITIES = {'contract_version': '1',
  'plan': 'pro',
  'limits': {'plan_code': 'pro',
@@ -571,12 +559,10 @@ _CAPTURED_OLDER_CAPABILITIES = {'contract_version': '1',
 
 
 def infrastructure_enrichment(**overrides):
-    """The captured ``enrichments.infrastructure`` entry, with fields replaced."""
     return {**copy.deepcopy(_CAPTURED_CAPABILITIES["enrichments"]["infrastructure"]), **overrides}
 
 
 def capabilities_body(infrastructure=None):
-    """The captured response; ``infrastructure`` replaces its one enrichment entry."""
     body = copy.deepcopy(_CAPTURED_CAPABILITIES)
     if infrastructure is not None:
         body["enrichments"] = {"infrastructure": infrastructure}
@@ -584,17 +570,10 @@ def capabilities_body(infrastructure=None):
 
 
 def older_capabilities_body():
-    """A response from an API that predates enrichments."""
     return copy.deepcopy(_CAPTURED_OLDER_CAPABILITIES)
 
 
 def infrastructure_observations():
-    """An ``ok`` infrastructure_observations block. Derived from the schema, not captured.
-
-    An ``ok`` result needs a live provider credential, which the local capture
-    did not have (it came back ``credential_rejected``). The keys follow the
-    API's InfrastructureObservations model; re-capture from a connected account.
-    """
     return {
         "status": "ok",
         "feed_id": "cetus",

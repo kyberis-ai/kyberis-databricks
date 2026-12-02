@@ -1,9 +1,5 @@
 """Kyberis Threat Intelligence — Databricks App.
 
-Streamlit app for interactive threat investigation against the Kyberis API:
-single indicator/entity lookups (with any opt-in enrichments the account
-can request), paste-a-list batch enrichment with CSV export, and intel search.
-
 Credentials arrive only as environment variables mapped from the app's
 secret resources (see app.yaml); they are never rendered, logged, or written
 to workspace files.
@@ -46,6 +42,9 @@ st.set_page_config(page_title="Kyberis Threat Intelligence", page_icon="🛡️"
 DEFAULT_OBJECTIVE = "Interactive threat investigation from the Kyberis Databricks app"
 
 ENTITY_TYPES = ["ip", "domain", "url", "hash", "email", "cve", "actor", "malware", "campaign"]
+
+ENRICHMENTS_RECHECK_SECONDS = 300
+ENRICHMENTS_RETRY_SECONDS = 60
 
 def _full_width() -> dict:
     """Kwargs that make a dataframe fill its container, on any allowed Streamlit.
@@ -135,19 +134,15 @@ def show_error(error: Exception) -> None:
 
 @st.cache_resource
 def get_discovery_client() -> KyberisClient:
-    """Discovery is optional, so it gets a short timeout and no retries instead of the lookups' budget."""
     return KyberisClient(KyberisClientConfig(base_url=base_url_from_env(), timeout_seconds=5, max_retries=0))
 
 
 def get_enrichments():
-    """The account's opt-in enrichments, or None when discovery failed.
-
-    Asked again after 5 minutes, or after 1 minute when the last answer was a failure or a transient
-    "unavailable", so a fixed outage or a newly connected feed shows up without a reload.
-    """
     fetched_at, enrichments = st.session_state.get("enrichments", (None, None))
     transient = enrichments is None or any(item.unavailable_reason == "unavailable" for item in enrichments)
-    if fetched_at is None or time.monotonic() - fetched_at > (60 if transient else 300):
+    if fetched_at is None or time.monotonic() - fetched_at > (
+        ENRICHMENTS_RETRY_SECONDS if transient else ENRICHMENTS_RECHECK_SECONDS
+    ):
         _, session, _ = get_session()
         enrichments = fetch_enrichments(get_discovery_client(), session.auth_header)
         st.session_state["enrichments"] = (time.monotonic(), enrichments)
@@ -237,7 +232,7 @@ with lookup_tab:
                     assessment_args = {"query": query.strip()}
                 applied = [enrichment for enrichment in chosen if enrichment.applies_to(assessment_tool, entity_type)]
                 if applied:
-                    assessment_args["options"] = {"include": [enrichment.known.include for enrichment in applied]}
+                    assessment_args["options"] = {"include": [enrichment.match.include for enrichment in applied]}
                 assessment = call(assessment_tool, assessment_args, stage="assessment", step_id="lookup-assess")
             for enrichment in chosen:
                 if enrichment not in applied:
@@ -275,7 +270,6 @@ with lookup_tab:
                     for value in values:
                         st.markdown(f"- {value}")
 
-            # Null unless requested; supplements the assessment and never changes its scores above.
             observations = assessment_body.get("infrastructure_observations")
             if isinstance(observations, dict):
                 st.markdown("**Infrastructure observations**")

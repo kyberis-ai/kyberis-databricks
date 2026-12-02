@@ -1,10 +1,3 @@
-"""Discovering opt-in enrichments from GET /v2/capabilities.
-
-The app offers an enrichment only when the API says this account can use it
-and this package knows how to request it. Whenever discovery fails, or the API
-predates enrichments, the lookup tab must still work -- just without them.
-"""
-
 from __future__ import annotations
 
 import http.client
@@ -39,7 +32,7 @@ def test_a_connected_account_is_offered_infrastructure_observations(fake_client)
     assert not enrichment.applies_to("ioc_assessment", "hash")
     assert not enrichment.applies_to("cve_assessment", "domain")
     assert enrichment.batch is False
-    assert enrichment.known.include == "infrastructure"
+    assert enrichment.match.include == "infrastructure"
 
 
 @pytest.mark.parametrize(
@@ -73,7 +66,6 @@ def test_a_reason_this_app_does_not_know_is_shown_as_sent():
     ],
 )
 def test_an_invocation_pattern_this_app_does_not_know_is_never_offered(change):
-    """The client validates the pattern; it never sends whatever discovery describes."""
     body = capabilities_body(infrastructure_enrichment(**change))
 
     [enrichment] = read_enrichments(body)
@@ -96,13 +88,12 @@ def test_an_enrichment_this_app_has_never_heard_of_is_listed_but_not_offered():
 
 
 def test_an_api_older_than_enrichments_offers_none(fake_client):
-    fake_client.enqueue(200, older_capabilities_body()).enqueue(404, {"detail": "Not Found"})
+    fake_client.enqueue(200, older_capabilities_body())
 
     assert fetch_enrichments(fake_client, _header) == []
-    assert fetch_enrichments(fake_client, _header) == []
 
 
-@pytest.mark.parametrize("status_code", [401, 403, 429, 500, 503])
+@pytest.mark.parametrize("status_code", [401, 403, 404, 429, 500, 503])
 def test_a_failed_discovery_is_none_so_the_app_asks_again_next_run(fake_client, status_code):
     fake_client.enqueue(status_code, {"detail": {"error": "nope"}})
 
@@ -116,7 +107,6 @@ def test_transport_timeout_and_credential_failures_do_not_raise(fake_client):
     fake_client.enqueue(TimeoutError("timed out"))
     assert fetch_enrichments(fake_client, _header) is None
 
-    # Raised by the client's response.read().decode() outside its own error handling.
     for broken in (http.client.IncompleteRead(b"{"), http.client.BadStatusLine(""),
                    UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")):
         fake_client.enqueue(broken)
@@ -126,7 +116,7 @@ def test_transport_timeout_and_credential_failures_do_not_raise(fake_client):
         raise KyberisAuthError("The Kyberis API rejected the app credentials (HTTP 401).")
 
     assert fetch_enrichments(fake_client, rejected) is None
-    assert len(fake_client.calls) == 5  # no call is made without a header
+    assert len(fake_client.calls) == 5
 
 
 @pytest.mark.parametrize("body", [None, "<html>bad gateway</html>", [], {"enrichments": []}, {"enrichments": {"x": "y"}}])
@@ -139,7 +129,7 @@ def test_malformed_fields_never_make_an_enrichment_offered():
 
     [enrichment] = read_enrichments(body)
 
-    assert (enrichment.available, enrichment.entity_types, enrichment.known) == (False, (), None)
+    assert (enrichment.available, enrichment.entity_types, enrichment.match) == (False, (), None)
     assert not enrichment.offered
 
 

@@ -1,11 +1,4 @@
-"""Kyberis threat intelligence helpers for Databricks.
-
-Thin Databricks-specific layer over the vendored ``kyberis_core`` client:
-credential loading (app environment variables or Databricks secret scopes),
-short-lived bearer token handling, ``agent_context`` construction,
-batched enrichment helpers that return DataFrame-ready rows, and discovery of
-the opt-in enrichments an account can request.
-"""
+"""Kyberis threat intelligence helpers for Databricks."""
 
 from __future__ import annotations
 
