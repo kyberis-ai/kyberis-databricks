@@ -12,6 +12,7 @@ to workspace files.
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -35,7 +36,6 @@ from kyberis_databricks import (
     fetch_enrichments,
     infrastructure_rows,
     load_credentials_from_env,
-    merged_options,
     new_run_id,
     read_intel_search,
 )
@@ -133,12 +133,25 @@ def show_error(error: Exception) -> None:
         st.error(f"Unexpected error: {error}")
 
 
+@st.cache_resource
+def get_discovery_client() -> KyberisClient:
+    """Discovery is optional, so it gets a short timeout and no retries instead of the lookups' budget."""
+    return KyberisClient(KyberisClientConfig(base_url=base_url_from_env(), timeout_seconds=5, max_retries=0))
+
+
 def get_enrichments():
-    """The account's opt-in enrichments, discovered once per session; None (retried next run) when discovery failed."""
-    if st.session_state.get("enrichments") is None:
-        client, session, _ = get_session()
-        st.session_state["enrichments"] = fetch_enrichments(client, session.auth_header)
-    return st.session_state["enrichments"]
+    """The account's opt-in enrichments, or None when discovery failed.
+
+    Asked again after 5 minutes, or after 1 minute when the last answer was a failure or a transient
+    "unavailable", so a fixed outage or a newly connected feed shows up without a reload.
+    """
+    fetched_at, enrichments = st.session_state.get("enrichments", (None, None))
+    transient = enrichments is None or any(item.unavailable_reason == "unavailable" for item in enrichments)
+    if fetched_at is None or time.monotonic() - fetched_at > (60 if transient else 300):
+        _, session, _ = get_session()
+        enrichments = fetch_enrichments(get_discovery_client(), session.auth_header)
+        st.session_state["enrichments"] = (time.monotonic(), enrichments)
+    return enrichments
 
 
 if "run_id" not in st.session_state:
@@ -178,7 +191,7 @@ with lookup_tab:
         chosen = []
         for enrichment in enrichments or []:
             if not enrichment.offered:
-                st.caption(f"{enrichment.label} aren't available: {enrichment.why_not()}.")
+                st.caption(f"{enrichment.label}: not available, because {enrichment.why_not()}.")
             elif st.checkbox(
                 f"Include {enrichment.label.lower()} ({', '.join(enrichment.entity_types)} lookups)",
                 help=" ".join((enrichment.description, *enrichment.limitations)),
@@ -224,11 +237,11 @@ with lookup_tab:
                     assessment_args = {"query": query.strip()}
                 applied = [enrichment for enrichment in chosen if enrichment.applies_to(assessment_tool, entity_type)]
                 if applied:
-                    assessment_args["options"] = merged_options(applied)
+                    assessment_args["options"] = {"include": [enrichment.known.include for enrichment in applied]}
                 assessment = call(assessment_tool, assessment_args, stage="assessment", step_id="lookup-assess")
             for enrichment in chosen:
                 if enrichment not in applied:
-                    st.caption(f"{enrichment.label} skipped: they cover {', '.join(enrichment.entity_types)} lookups only.")
+                    st.caption(f"{enrichment.label} skipped: available for {', '.join(enrichment.entity_types)} lookups only.")
 
             assessment_body = assessment.body if isinstance(assessment.body, dict) else {}
             priority = assessment_body.get("priority") if isinstance(assessment_body.get("priority"), dict) else {}
@@ -284,9 +297,9 @@ with batch_tab:
         "Paste indicators (IPs, domains, URLs, hashes, emails) — one per line, "
         "up to a few hundred. They are deduplicated and enriched in batches of 50."
     )
-    single_only = [enrichment.label.lower() for enrichment in enrichments or [] if enrichment.offered and not enrichment.batch]
+    single_only = [enrichment.label for enrichment in enrichments or [] if enrichment.offered and not enrichment.batch]
     if single_only:
-        st.caption(f"Batch enrichment doesn't include {', '.join(single_only)}; request them from the Indicator lookup tab.")
+        st.caption(f"Not in batch enrichment (Indicator lookup tab only): {', '.join(single_only)}.")
     with st.form("batch"):
         raw = st.text_area("Indicators", height=180, placeholder="185.220.101.4\nbad-domain.example\n…")
         submitted = st.form_submit_button("Enrich", type="primary")

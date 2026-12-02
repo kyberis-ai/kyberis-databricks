@@ -61,22 +61,22 @@ full steps in [docs/install.md](docs/install.md).
 
 Some lookups can add live data from a feed connected to your Kyberis account,
 such as DNS and ASN infrastructure observations for a domain, IP or URL. The
-app asks `GET /v2/capabilities` once per session which enrichments the
-account can request:
+app asks `GET /v2/capabilities` which enrichments the account can request,
+and asks again every few minutes:
 
 - An available enrichment appears as a checkbox on the **Indicator lookup**
   tab, and its results appear under the assessment.
 - An unavailable one shows a one-line reason instead (for example, the feed
   isn't connected or its credential isn't saved).
-- If discovery fails, or the API is older than enrichments, the tab says so
-  and lookups run without them.
+- If discovery fails, the tab says so and lookups run without enrichments.
+  An API older than enrichments simply offers none.
 
 Enrichments run on single lookups only: the **Batch enrichment** tab and the
 notebook helpers don't include them. The app sends only the request options it
 knows; a newer enrichment shows as unsupported until the app is updated.
 Nothing extra is configured in Databricks: Kyberis uses the feed credential
-saved on your account, and each enriched lookup costs the same credits as a
-plain one.
+saved on your account. Discovery reports any extra credit cost; today an
+enriched lookup costs the same as a plain one.
 
 ## Documentation
 

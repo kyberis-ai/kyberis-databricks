@@ -6,12 +6,12 @@ observations on an IoC assessment. Accounts differ: one has the feed
 connected, another does not, and a newer API may list options this package
 has never heard of. So the app asks the API what this account can use, and:
 
-* offers an enrichment only when the API says it is available *and* this
-  package knows how to send it (``SUPPORTED``). A discovered endpoint is never
-  called just because the API listed it.
-* treats every discovery failure -- no network, a rejected credential, an API
-  older than enrichments, a 5xx, a malformed body -- as "no enrichments".
-  Lookups then run exactly as they did before.
+* offers an enrichment only when the API says it is available *and* it is in
+  ``KNOWN`` with exactly the request this package sends. The app sends its own
+  ``KNOWN`` option, never one the API described.
+* falls back to plain lookups when discovery fails (``None``: no network, a
+  rejected credential, a 5xx, a broken response), and offers nothing when the
+  API predates enrichments (an empty list).
 
 Discovery is a snapshot. The assessment call rechecks everything and reports
 the outcome in the result's own ``status``.
@@ -23,21 +23,31 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from kyberis_core import KyberisClientError
-
-from .auth import KyberisAuthError
-
 CAPABILITIES_ENDPOINT = "/v2/capabilities"
 
-# (operation, request option, value) triples this package knows how to send.
-SUPPORTED = frozenset({("ioc_assessment", "include", "infrastructure")})
+
+@dataclass(frozen=True)
+class KnownEnrichment:
+    """An enrichment this package can request: how it reads, and the ``options.include`` value it sends."""
+
+    label: str
+    operation: str
+    include: str
+
+
+# Keyed by the capabilities ``enrichments`` id.
+KNOWN = {
+    "infrastructure": KnownEnrichment(
+        label="Infrastructure observations", operation="ioc_assessment", include="infrastructure"
+    ),
+}
 
 # The API's unavailable_reason codes, worded for an analyst.
 REASON_TEXT = {
     "scope_missing": "the app's API credential lacks the scope it needs",
     "plan_not_allowed": "the account's plan doesn't include it",
     "not_subscribed": "the account hasn't connected the feed behind it",
-    "subscription_inactive": "the account's feed subscription is paused or has lapsed",
+    "subscription_inactive": "the account's feed subscription isn't active",
     "credential_missing": "no credential is saved for the feed behind it",
     "unavailable": "Kyberis can't offer it right now",
 }
@@ -59,40 +69,33 @@ OBSERVATION_STATUS_TEXT = {
 
 @dataclass(frozen=True)
 class Enrichment:
-    """One ``enrichments`` entry: what it adds, whether this account can use it, and how it is requested."""
+    """One ``enrichments`` entry: what it adds and whether this account can use it."""
 
     name: str
     available: bool
     unavailable_reason: str | None
     description: str
-    operation: str
-    request_options: dict[str, tuple[str, ...]]
     entity_types: tuple[str, ...]
     batch: bool
-    result_field: str
     limitations: tuple[str, ...]
+    # Set only when the API describes exactly the request KNOWN holds for this name.
+    known: KnownEnrichment | None
 
     @property
     def label(self) -> str:
-        """``infrastructure_observations`` reads as "Infrastructure observations"."""
-        return (self.result_field or self.name).replace("_", " ").capitalize()
-
-    @property
-    def supported(self) -> bool:
-        pairs = [(option, value) for option, values in self.request_options.items() for value in values]
-        return bool(pairs) and all((self.operation, option, value) in SUPPORTED for option, value in pairs)
+        return self.known.label if self.known else self.name
 
     @property
     def offered(self) -> bool:
-        return self.available and self.supported
+        return self.available and self.known is not None
 
     def why_not(self) -> str:
-        if not self.supported:
+        if self.known is None:
             return "this version of the app can't request it"
         return REASON_TEXT.get(self.unavailable_reason or "", self.unavailable_reason or "Kyberis didn't say why")
 
     def applies_to(self, operation: str, entity_type: str) -> bool:
-        return self.offered and operation == self.operation and entity_type in self.entity_types
+        return self.offered and operation == self.known.operation and entity_type in self.entity_types
 
 
 def _text(value: Any) -> str:
@@ -112,26 +115,28 @@ def read_enrichments(body: Any) -> list[Enrichment]:
     for name, entry in entries.items():
         if not isinstance(entry, dict):
             continue
-        options = entry.get("request_options") if isinstance(entry.get("request_options"), dict) else {}
+        known = KNOWN.get(str(name))
+        if known and (entry.get("operation"), entry.get("request_options")) != (
+            known.operation, {"include": [known.include]}
+        ):
+            known = None
         enrichments.append(
             Enrichment(
                 name=str(name),
                 available=entry.get("available") is True,
                 unavailable_reason=_text(entry.get("unavailable_reason")) or None,
                 description=_text(entry.get("description")),
-                operation=_text(entry.get("operation")),
-                request_options={str(option): _texts(values) for option, values in options.items()},
                 entity_types=_texts(entry.get("entity_types")),
                 batch=entry.get("batch") is True,
-                result_field=_text(entry.get("result_field")),
                 limitations=_texts(entry.get("limitations")),
+                known=known,
             )
         )
     return enrichments
 
 
 def fetch_enrichments(client, auth_header: Callable[[], str]) -> list[Enrichment] | None:
-    """This account's enrichments, or None when discovery failed. Never raises for a failed call.
+    """This account's enrichments, or None when discovery failed. Never raises.
 
     A 404 is an API older than capability discovery, which has no enrichments to offer.
     """
@@ -139,23 +144,13 @@ def fetch_enrichments(client, auth_header: Callable[[], str]) -> list[Enrichment
         response = client.request_json(
             endpoint=CAPABILITIES_ENDPOINT, method="GET", payload=None, auth_header=auth_header()
         )
-    except (KyberisAuthError, KyberisClientError, OSError):
+    except Exception:  # optional: a broken response the client doesn't wrap must not take the page down
         return None
     if response.status_code == 404:
         return []
     if response.status_code != 200:
         return None
     return read_enrichments(response.body)
-
-
-def merged_options(enrichments: list[Enrichment]) -> dict[str, list[str]]:
-    """One request ``options`` object carrying every given enrichment's options."""
-    merged: dict[str, list[str]] = {}
-    for enrichment in enrichments:
-        for option, values in enrichment.request_options.items():
-            chosen = merged.setdefault(option, [])
-            chosen += [value for value in values if value not in chosen]
-    return merged
 
 
 def infrastructure_rows(observations: Any) -> list[dict[str, Any]]:

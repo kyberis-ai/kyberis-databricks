@@ -33,7 +33,6 @@ from .enrichments import (
     Enrichment,
     fetch_enrichments,
     infrastructure_rows,
-    merged_options,
     read_enrichments,
 )
 from .intel import (
@@ -67,7 +66,6 @@ __all__ = [
     "Enrichment",
     "fetch_enrichments",
     "infrastructure_rows",
-    "merged_options",
     "read_enrichments",
     "ENTITY_TYPE_LABELS",
     "IntelCapsule",

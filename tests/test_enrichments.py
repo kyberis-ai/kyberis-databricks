@@ -7,6 +7,8 @@ predates enrichments, the lookup tab must still work -- just without them.
 
 from __future__ import annotations
 
+import http.client
+
 import pytest
 from conftest import capabilities_body, infrastructure_enrichment, infrastructure_observations, older_capabilities_body
 from kyberis_databricks import (
@@ -14,7 +16,6 @@ from kyberis_databricks import (
     KyberisAuthError,
     fetch_enrichments,
     infrastructure_rows,
-    merged_options,
     read_enrichments,
 )
 from kyberis_databricks.enrichments import REASON_TEXT
@@ -38,7 +39,7 @@ def test_a_connected_account_is_offered_infrastructure_observations(fake_client)
     assert not enrichment.applies_to("ioc_assessment", "hash")
     assert not enrichment.applies_to("cve_assessment", "domain")
     assert enrichment.batch is False
-    assert merged_options([enrichment]) == {"include": ["infrastructure"]}
+    assert enrichment.known.include == "infrastructure"
 
 
 @pytest.mark.parametrize(
@@ -79,7 +80,19 @@ def test_an_invocation_pattern_this_app_does_not_know_is_never_offered(change):
 
     assert enrichment.available and not enrichment.offered
     assert enrichment.why_not() == "this version of the app can't request it"
-    assert not enrichment.applies_to(enrichment.operation, "domain")
+    assert not enrichment.applies_to("ioc_assessment", "domain")
+    assert not enrichment.applies_to("relationships", "domain")
+
+
+def test_an_enrichment_this_app_has_never_heard_of_is_listed_but_not_offered():
+    body = capabilities_body()
+    body["enrichments"]["passive_dns"] = infrastructure_enrichment(request_options={"include": ["passive_dns"]})
+
+    enrichments = {enrichment.name: enrichment for enrichment in read_enrichments(body)}
+
+    assert enrichments["infrastructure"].offered
+    assert not enrichments["passive_dns"].offered
+    assert enrichments["passive_dns"].label == "passive_dns"
 
 
 def test_an_api_older_than_enrichments_offers_none(fake_client):
@@ -103,11 +116,17 @@ def test_transport_timeout_and_credential_failures_do_not_raise(fake_client):
     fake_client.enqueue(TimeoutError("timed out"))
     assert fetch_enrichments(fake_client, _header) is None
 
+    # Raised by the client's response.read().decode() outside its own error handling.
+    for broken in (http.client.IncompleteRead(b"{"), http.client.BadStatusLine(""),
+                   UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")):
+        fake_client.enqueue(broken)
+        assert fetch_enrichments(fake_client, _header) is None
+
     def rejected():
         raise KyberisAuthError("The Kyberis API rejected the app credentials (HTTP 401).")
 
     assert fetch_enrichments(fake_client, rejected) is None
-    assert len(fake_client.calls) == 2  # no call is made without a header
+    assert len(fake_client.calls) == 5  # no call is made without a header
 
 
 @pytest.mark.parametrize("body", [None, "<html>bad gateway</html>", [], {"enrichments": []}, {"enrichments": {"x": "y"}}])
@@ -120,7 +139,7 @@ def test_malformed_fields_never_make_an_enrichment_offered():
 
     [enrichment] = read_enrichments(body)
 
-    assert (enrichment.available, enrichment.operation, enrichment.entity_types) == (False, "", ())
+    assert (enrichment.available, enrichment.entity_types, enrichment.known) == (False, (), None)
     assert not enrichment.offered
 
 
