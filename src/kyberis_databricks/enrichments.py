@@ -11,12 +11,18 @@ CAPABILITIES_ENDPOINT = "/v2/capabilities"
 class KnownEnrichment:
     label: str
     operation: str
+    method: str
+    endpoint: str
     include: str
 
 
 KNOWN = {
     "infrastructure": KnownEnrichment(
-        label="Infrastructure observations", operation="ioc_assessment", include="infrastructure"
+        label="Infrastructure observations",
+        operation="ioc_assessment",
+        method="POST",
+        endpoint="/v2/ioc-assessments",
+        include="infrastructure",
     ),
 }
 
@@ -89,9 +95,8 @@ def read_enrichments(body: Any) -> list[Enrichment]:
         if not isinstance(entry, dict):
             continue
         match = KNOWN.get(str(name))
-        if match and (entry.get("operation"), entry.get("request_options")) != (
-            match.operation, {"include": [match.include]}
-        ):
+        described = (entry.get("operation"), entry.get("method"), entry.get("endpoint"), entry.get("request_options"))
+        if match and described != (match.operation, match.method, match.endpoint, {"include": [match.include]}):
             match = None
         enrichments.append(
             Enrichment(

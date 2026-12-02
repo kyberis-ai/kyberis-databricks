@@ -472,6 +472,8 @@ def intel_search_body(items=None, *, query="ransomware targeting healthcare",
     }
 
 
+# Transcribed from GET /v2/capabilities responses captured on 2026-12-02 from a local Kyberis API build, with and
+# without enrichments, for an account with the infrastructure feed connected. operations is trimmed to two entries.
 _CAPTURED_CAPABILITIES = {'contract_version': '1',
  'plan': 'pro',
  'limits': {'plan_code': 'pro',
@@ -488,20 +490,16 @@ _CAPTURED_CAPABILITIES = {'contract_version': '1',
                                       'required_scopes': ['batch:assessments', 'read:assessments'],
                                       'credits_per_item': 8,
                                       'max_batch_items': 50}},
- 'enrichments': {'infrastructure': {'available': True,
-                                    'unavailable_reason': None,
-                                    'description': 'DNS (A, AAAA, CNAME, NS, MX) and ASN observations for a '
+ 'enrichments': {'infrastructure': {'description': 'DNS (A, AAAA, CNAME, NS, MX) and ASN observations for a '
                                                    "domain, IP or URL from the account's connected "
                                                    'infrastructure feed. They supplement the assessment and '
                                                    'never change its priority, confidence or rationale.',
                                     'feed_id': 'cetus',
                                     'operation': 'ioc_assessment',
                                     'method': 'POST',
-                                    'endpoint': '/v2/ioc-assessments',
                                     'request_options': {'include': ['infrastructure']},
                                     'entity_types': ['domain', 'ip', 'url'],
                                     'batch': False,
-                                    'required_scopes': ['read:assessments'],
                                     'additional_credits_per_item': 0,
                                     'result_field': 'infrastructure_observations',
                                     'result_statuses': ['ok',
@@ -518,11 +516,16 @@ _CAPTURED_CAPABILITIES = {'contract_version': '1',
                                                     "with the account's connected credential, subject to the "
                                                     "provider's limits.",
                                                     'Discovery checks that a credential is saved, not that '
-                                                    'the provider accepts it: credential_rejected reports a '
-                                                    'refused credential.',
+                                                    'it works: credential_rejected reports a credential the '
+                                                    'provider refused, and unavailable a lookup Kyberis '
+                                                    "couldn't run.",
                                                     'Each observation is a DNS snapshot taken when a domain '
-                                                    'appeared in a certificate-transparency log, so no '
-                                                    'observation is not a safe verdict.']}},
+                                                    'appeared in a certificate-transparency log, so finding '
+                                                    "none doesn't mean the indicator is safe."],
+                                    'available': True,
+                                    'unavailable_reason': None,
+                                    'endpoint': '/v2/ioc-assessments',
+                                    'required_scopes': ['read:assessments']}},
  'discovery_credits': 0,
  'guidance': ['Snapshot of the current account and credential; authorization is rechecked on each operation.',
               'Batch costs are per submitted item, including mixed assessment batches; inspect every item '
@@ -574,6 +577,7 @@ def older_capabilities_body():
 
 
 def infrastructure_observations():
+    """Derived from the API schema, not captured: an ok result needs a live provider credential."""
     return {
         "status": "ok",
         "feed_id": "cetus",

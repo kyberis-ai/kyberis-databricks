@@ -60,6 +60,8 @@ def test_a_reason_this_app_does_not_know_is_shown_as_sent():
     "change",
     [
         {"operation": "relationships"},
+        {"method": "GET"},
+        {"endpoint": "/v2/threat-assessments"},
         {"request_options": {"include": ["passive_dns"]}},
         {"request_options": {"mode": ["infrastructure"]}},
         {"request_options": {}},
