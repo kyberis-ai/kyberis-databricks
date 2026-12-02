@@ -16,8 +16,9 @@ Requires a Kyberis subscription and API key ([kyberis.ai](https://kyberis.ai)).
   (`assess_iocs`, `resolve_entities`) that return DataFrame-ready rows with a
   fixed schema. Pure standard library.
 - **Databricks App** ([app/app.py](app/app.py)) — a Streamlit workspace app
-  for interactive IOC/entity investigation: single lookups, paste-a-list
-  batch enrichment with CSV export, and intel search.
+  for interactive IOC/entity investigation: single lookups (with any opt-in
+  enrichments your Kyberis account can request), paste-a-list batch
+  enrichment with CSV export, and intel search.
 - **Example notebooks** ([notebooks/](notebooks/)) — IOC batch enrichment
   into a Delta table, and environment-driven CVE prioritization.
 - **Vendored API client** ([vendor/kyberis_core/](vendor/README.md)) — the
@@ -56,6 +57,27 @@ The app reads its API key from two app secret resources mapped to
 `KYBERIS_API_KEY_ID` / `KYBERIS_API_KEY_SECRET` in [app.yaml](app.yaml) —
 full steps in [docs/install.md](docs/install.md).
 
+#### Opt-in enrichments
+
+Some lookups can add live data from a feed connected to your Kyberis account,
+such as DNS and ASN infrastructure observations for a domain, IP or URL. The
+app asks `GET /v2/capabilities` once per session which enrichments the
+account can request:
+
+- An available enrichment appears as a checkbox on the **Indicator lookup**
+  tab, and its results appear under the assessment.
+- An unavailable one shows a one-line reason instead (for example, the feed
+  isn't connected or its credential isn't saved).
+- If discovery fails, or the API is older than enrichments, the tab says so
+  and lookups run without them.
+
+Enrichments run on single lookups only: the **Batch enrichment** tab and the
+notebook helpers don't include them. The app sends only the request options it
+knows; a newer enrichment shows as unsupported until the app is updated.
+Nothing extra is configured in Databricks: Kyberis uses the feed credential
+saved on your account, and each enriched lookup costs the same credits as a
+plain one.
+
 ## Documentation
 
 - [Installation](docs/install.md) — app deploy, Git folders, jobs,
@@ -75,7 +97,7 @@ full steps in [docs/install.md](docs/install.md).
 app.yaml                 Databricks App entry point (repo root = app source root)
 requirements.txt         App dependencies installed at deploy time
 app/app.py               Streamlit investigation app
-src/kyberis_databricks/  Helper package: auth, agent_context, batch enrichment
+src/kyberis_databricks/  Helper package: auth, agent_context, batch enrichment, enrichment discovery
 vendor/kyberis_core/     Vendored Kyberis API client (do not edit; see vendor/README.md)
 notebooks/               Example notebooks (Databricks source format)
 docs/                    User and admin documentation

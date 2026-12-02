@@ -2,8 +2,9 @@
 
 Thin Databricks-specific layer over the vendored ``kyberis_core`` client:
 credential loading (app environment variables or Databricks secret scopes),
-short-lived bearer token handling, ``agent_context`` construction, and
-batched enrichment helpers that return DataFrame-ready rows.
+short-lived bearer token handling, ``agent_context`` construction,
+batched enrichment helpers that return DataFrame-ready rows, and discovery of
+the opt-in enrichments an account can request.
 """
 
 from __future__ import annotations
@@ -26,6 +27,14 @@ from .enrich import (
     assess_iocs,
     display_order,
     resolve_entities,
+)
+from .enrichments import (
+    OBSERVATION_STATUS_TEXT,
+    Enrichment,
+    fetch_enrichments,
+    infrastructure_rows,
+    merged_options,
+    read_enrichments,
 )
 from .intel import (
     ENTITY_TYPE_LABELS,
@@ -54,6 +63,12 @@ __all__ = [
     "assess_iocs",
     "display_order",
     "resolve_entities",
+    "OBSERVATION_STATUS_TEXT",
+    "Enrichment",
+    "fetch_enrichments",
+    "infrastructure_rows",
+    "merged_options",
+    "read_enrichments",
     "ENTITY_TYPE_LABELS",
     "IntelCapsule",
     "IntelEntity",
@@ -62,4 +77,4 @@ __all__ = [
     "read_intel_search",
 ]
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

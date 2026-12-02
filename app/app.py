@@ -1,8 +1,8 @@
 """Kyberis Threat Intelligence — Databricks App.
 
 Streamlit app for interactive threat investigation against the Kyberis API:
-single indicator/entity lookups, paste-a-list batch enrichment with CSV
-export, and intel search.
+single indicator/entity lookups (with any opt-in enrichments the account
+can request), paste-a-list batch enrichment with CSV export, and intel search.
 
 Credentials arrive only as environment variables mapped from the app's
 secret resources (see app.yaml); they are never rendered, logged, or written
@@ -23,6 +23,7 @@ import pandas as pd
 import streamlit as st
 from kyberis_core import KyberisClient, KyberisClientConfig, KyberisClientError, tool_by_name
 from kyberis_databricks import (
+    OBSERVATION_STATUS_TEXT,
     BearerTokenSession,
     IntelCapsule,
     KyberisAuthError,
@@ -31,7 +32,10 @@ from kyberis_databricks import (
     build_agent_context,
     display_order,
     entity_type_label,
+    fetch_enrichments,
+    infrastructure_rows,
     load_credentials_from_env,
+    merged_options,
     new_run_id,
     read_intel_search,
 )
@@ -129,6 +133,14 @@ def show_error(error: Exception) -> None:
         st.error(f"Unexpected error: {error}")
 
 
+def get_enrichments():
+    """The account's opt-in enrichments, discovered once per session; None (retried next run) when discovery failed."""
+    if st.session_state.get("enrichments") is None:
+        client, session, _ = get_session()
+        st.session_state["enrichments"] = fetch_enrichments(client, session.auth_header)
+    return st.session_state["enrichments"]
+
+
 if "run_id" not in st.session_state:
     st.session_state["run_id"] = new_run_id("app")
 
@@ -158,10 +170,22 @@ with st.sidebar:
 lookup_tab, batch_tab, intel_tab = st.tabs(["Indicator lookup", "Batch enrichment", "Intel search"])
 
 with lookup_tab:
+    enrichments = get_enrichments()
     with st.form("lookup"):
         column_query, column_types = st.columns([3, 2])
         query = column_query.text_input("Indicator, CVE, actor, malware, or campaign", placeholder="e.g. 185.220.101.4 or CVE-2024-3400 or APT29")
         expected_types = column_types.multiselect("Expected types (narrows resolution)", ENTITY_TYPES)
+        chosen = []
+        for enrichment in enrichments or []:
+            if not enrichment.offered:
+                st.caption(f"{enrichment.label} aren't available: {enrichment.why_not()}.")
+            elif st.checkbox(
+                f"Include {enrichment.label.lower()} ({', '.join(enrichment.entity_types)} lookups)",
+                help=" ".join((enrichment.description, *enrichment.limitations)),
+            ):
+                chosen.append(enrichment)
+        if enrichments is None:
+            st.caption("Optional enrichments couldn't be checked, so lookups run without them.")
         submitted = st.form_submit_button("Investigate", type="primary")
 
     if submitted and query.strip():
@@ -198,7 +222,13 @@ with lookup_tab:
                     assessment_args = {"subject": {"entity_type": entity_type, "canonical_id": canonical_id}}
                 else:
                     assessment_args = {"query": query.strip()}
+                applied = [enrichment for enrichment in chosen if enrichment.applies_to(assessment_tool, entity_type)]
+                if applied:
+                    assessment_args["options"] = merged_options(applied)
                 assessment = call(assessment_tool, assessment_args, stage="assessment", step_id="lookup-assess")
+            for enrichment in chosen:
+                if enrichment not in applied:
+                    st.caption(f"{enrichment.label} skipped: they cover {', '.join(enrichment.entity_types)} lookups only.")
 
             assessment_body = assessment.body if isinstance(assessment.body, dict) else {}
             priority = assessment_body.get("priority") if isinstance(assessment_body.get("priority"), dict) else {}
@@ -231,6 +261,19 @@ with lookup_tab:
                     st.markdown(f"**{label}:**")
                     for value in values:
                         st.markdown(f"- {value}")
+
+            # Null unless requested; supplements the assessment and never changes its scores above.
+            observations = assessment_body.get("infrastructure_observations")
+            if isinstance(observations, dict):
+                st.markdown("**Infrastructure observations**")
+                rows = infrastructure_rows(observations)
+                if observations.get("status") == "ok" and rows:
+                    st.dataframe(pd.DataFrame(rows), hide_index=True, **FULL_WIDTH)
+                    if observations.get("truncated"):
+                        st.caption("More observations matched than the response carries; these are the most recent.")
+                else:
+                    status = str(observations.get("status") or "unknown")
+                    st.info(OBSERVATION_STATUS_TEXT.get(status, f"Lookup status: {status}."))
             with st.expander(f"{assessment_tool} response"):
                 st.json(assessment_body)
         except Exception as error:  # surfaced to the analyst, never swallowed
@@ -241,6 +284,9 @@ with batch_tab:
         "Paste indicators (IPs, domains, URLs, hashes, emails) — one per line, "
         "up to a few hundred. They are deduplicated and enriched in batches of 50."
     )
+    single_only = [enrichment.label.lower() for enrichment in enrichments or [] if enrichment.offered and not enrichment.batch]
+    if single_only:
+        st.caption(f"Batch enrichment doesn't include {', '.join(single_only)}; request them from the Indicator lookup tab.")
     with st.form("batch"):
         raw = st.text_area("Indicators", height=180, placeholder="185.220.101.4\nbad-domain.example\n…")
         submitted = st.form_submit_button("Enrich", type="primary")

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 from kyberis_core import KyberisClientError
 from kyberis_core.client import RequestResult
@@ -467,4 +469,152 @@ def intel_search_body(items=None, *, query="ransomware targeting healthcare",
             "truncated": truncated,
             "warnings": list(warnings or []),
         },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Capability discovery.
+#
+# Captured on 2026-12-02 from GET /v2/capabilities against a local apiv2 for an
+# account with the infrastructure feed connected: _CAPTURED_CAPABILITIES from
+# threat-investigator 7cc56469, the change that adds ``enrichments``, and
+# _CAPTURED_OLDER_CAPABILITIES from e1767b04, the release before it -- the
+# shape the hosted API sends until that change deploys. ``operations`` is
+# trimmed to two entries; every other key is verbatim. Re-capture from the
+# hosted API once the change is live.
+# ---------------------------------------------------------------------------
+
+_CAPTURED_CAPABILITIES = {'contract_version': '1',
+ 'plan': 'pro',
+ 'limits': {'plan_code': 'pro',
+            'display_name': 'Pro',
+            'batch_max_items': 50,
+            'requests_per_minute': 180,
+            'concurrent_request_limit': 15,
+            'concurrent_workflow_limit': 5},
+ 'operations': {'ioc_assessment': {'available': True,
+                                   'required_scopes': ['read:assessments'],
+                                   'credits_per_item': 6,
+                                   'max_batch_items': None},
+                'assessments_batch': {'available': False,
+                                      'required_scopes': ['batch:assessments', 'read:assessments'],
+                                      'credits_per_item': 8,
+                                      'max_batch_items': 50}},
+ 'enrichments': {'infrastructure': {'available': True,
+                                    'unavailable_reason': None,
+                                    'description': 'DNS (A, AAAA, CNAME, NS, MX) and ASN observations for a '
+                                                   "domain, IP or URL from the account's connected "
+                                                   'infrastructure feed. They supplement the assessment and '
+                                                   'never change its priority, confidence or rationale.',
+                                    'feed_id': 'cetus',
+                                    'operation': 'ioc_assessment',
+                                    'method': 'POST',
+                                    'endpoint': '/v2/ioc-assessments',
+                                    'request_options': {'include': ['infrastructure']},
+                                    'entity_types': ['domain', 'ip', 'url'],
+                                    'batch': False,
+                                    'required_scopes': ['read:assessments'],
+                                    'additional_credits_per_item': 0,
+                                    'result_field': 'infrastructure_observations',
+                                    'result_statuses': ['ok',
+                                                        'no_match',
+                                                        'not_connected',
+                                                        'not_applicable',
+                                                        'timeout',
+                                                        'unavailable',
+                                                        'credential_rejected',
+                                                        'rate_limited'],
+                                    'limitations': ['Single assessments only: batch assessments ignore the '
+                                                    'option.',
+                                                    'Each assessment makes one live call to the provider '
+                                                    "with the account's connected credential, subject to the "
+                                                    "provider's limits.",
+                                                    'Discovery checks that a credential is saved, not that '
+                                                    'the provider accepts it: credential_rejected reports a '
+                                                    'refused credential.',
+                                                    'Each observation is a DNS snapshot taken when a domain '
+                                                    'appeared in a certificate-transparency log, so no '
+                                                    'observation is not a safe verdict.']}},
+ 'discovery_credits': 0,
+ 'guidance': ['Snapshot of the current account and credential; authorization is rechecked on each operation.',
+              'Batch costs are per submitted item, including mixed assessment batches; inspect every item '
+              'result.',
+              'Discovery consumes no credits but is subject to account request rate limits.',
+              'No automatic retry: timeouts may have consumed credits. Retry-After is a minimum delay, not '
+              'permission to replay.',
+              'Enrichments are request options of the listed operation: send one only with that operation, '
+              'its entity types and its batch support.']}
+
+_CAPTURED_OLDER_CAPABILITIES = {'contract_version': '1',
+ 'plan': 'pro',
+ 'limits': {'plan_code': 'pro',
+            'display_name': 'Pro',
+            'batch_max_items': 50,
+            'requests_per_minute': 180,
+            'concurrent_request_limit': 15,
+            'concurrent_workflow_limit': 5},
+ 'operations': {'ioc_assessment': {'available': True,
+                                   'required_scopes': ['read:assessments'],
+                                   'credits_per_item': 6,
+                                   'max_batch_items': None},
+                'assessments_batch': {'available': False,
+                                      'required_scopes': ['batch:assessments', 'read:assessments'],
+                                      'credits_per_item': 8,
+                                      'max_batch_items': 50}},
+ 'discovery_credits': 0,
+ 'guidance': ['Snapshot of the current account and credential; authorization is rechecked on each operation.',
+              'Batch costs are per submitted item, including mixed assessment batches; inspect every item '
+              'result.',
+              'Discovery consumes no credits but is subject to account request rate limits.',
+              'No automatic retry: timeouts may have consumed credits. Retry-After is a minimum delay, not '
+              'permission to replay.']}
+
+
+def infrastructure_enrichment(**overrides):
+    """The captured ``enrichments.infrastructure`` entry, with fields replaced."""
+    return {**copy.deepcopy(_CAPTURED_CAPABILITIES["enrichments"]["infrastructure"]), **overrides}
+
+
+def capabilities_body(infrastructure=None):
+    """The captured response; ``infrastructure`` replaces its one enrichment entry."""
+    body = copy.deepcopy(_CAPTURED_CAPABILITIES)
+    if infrastructure is not None:
+        body["enrichments"] = {"infrastructure": infrastructure}
+    return body
+
+
+def older_capabilities_body():
+    """A response from an API that predates enrichments."""
+    return copy.deepcopy(_CAPTURED_OLDER_CAPABILITIES)
+
+
+def infrastructure_observations():
+    """An ``ok`` infrastructure_observations block. Derived from the schema, not captured.
+
+    An ``ok`` result needs a live provider credential, which the local capture
+    did not have (it came back ``credential_rejected``). The keys follow the
+    API's InfrastructureObservations model; re-capture from a connected account.
+    """
+    return {
+        "status": "ok",
+        "feed_id": "cetus",
+        "observable": {"type": "domain", "value": "evil.example"},
+        "items": [
+            {
+                "host": "evil.example",
+                "observed_at": "2026-10-20T08:15:42.123456",
+                "certificate_seen_at": "2026-10-20T08:15:11",
+                "a": ["203.0.113.7"],
+                "aaaa": ["2001:db8::7"],
+                "cname": ["edge.cdn.example"],
+                "mx": ["5 mail.evil.example"],
+                "ns": ["ns1.dns.example", "ns2.dns.example"],
+                "asn": [{"asn": "64500", "owner": "Example Hosting", "country": "NL"}],
+                "record_id": "rec-1",
+                "certificate_record_id": "cert-1",
+            }
+        ],
+        "truncated": False,
+        "retrieved_at": "2026-12-02T07:09:40.123456+00:00",
+        "latency_ms": 512.4,
     }
