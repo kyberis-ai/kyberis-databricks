@@ -14,6 +14,11 @@ Requests to the Kyberis API contain exactly:
   run/step ids. Nothing here is derived from your table contents.
 - **Credentials** — the API key on the token-mint call only; short-lived
   bearer tokens on enrichment calls.
+- **Opt-in enrichment requests** — when you tick an enrichment on a single
+  lookup (for example infrastructure observations), Kyberis looks up that
+  indicator's domain or address with the provider of the feed connected to
+  your Kyberis account, using the credential saved there. Nothing goes to a
+  provider unless you tick it.
 
 Not sent, by design: table names, schemas, row contents beyond the selected
 indicator column, cluster/workspace identifiers, user identities, or
