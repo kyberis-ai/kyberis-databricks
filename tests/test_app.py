@@ -1,5 +1,3 @@
-"""The Streamlit app's Indicator lookup and Intel search tabs, run headless through AppTest."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -23,8 +21,6 @@ APP = str(Path(__file__).resolve().parent.parent / "app" / "app.py")
 LOOKUP_FIELD = "Indicator, CVE, actor, malware, or campaign"
 INTEL_FIELD = "Topic, campaign, or question"
 
-# Error bodies follow the API's error contract: the handler's "error" becomes "message", and error_code is the
-# reason when there is one. A 500 is Starlette's plain-text page, not JSON.
 BAD_REQUEST = {
     "message": "Invalid request body",
     "error_code": "invalid_request_body",
@@ -66,8 +62,6 @@ FAILURES = [(400, BAD_REQUEST), (429, RATE_LIMITED), (500, SERVER_ERROR)]
 
 
 class FakeApi:
-    """Stands in for KyberisClient: mints a token, answers discovery, and replies to each tool from ``replies``."""
-
     def __init__(self):
         self.replies: dict[str, RequestResult] = {}
         self.tools: list[str] = []
@@ -92,7 +86,7 @@ def api(monkeypatch):
     monkeypatch.setenv("KYBERIS_API_KEY_ID", "key-id")
     monkeypatch.setenv("KYBERIS_API_KEY_SECRET", "key-secret")
     monkeypatch.delenv("KYBERIS_API_BASE_URL", raising=False)
-    st.cache_resource.clear()  # get_session would otherwise hand the next test this test's fake
+    st.cache_resource.clear()
     yield fake
     st.cache_resource.clear()
 
@@ -131,7 +125,7 @@ def test_lookup_stops_with_the_status_when_resolution_fails(api, status, body):
     assert any(f"entity_resolution returned HTTP {status}" in text for text in alerts(app)), alerts(app)
     assert not app.metric
     assert "Resolution response" not in expanders(app)
-    assert api.tools == ["entity_resolution"]  # no fallback assessment after a failed resolution
+    assert api.tools == ["entity_resolution"]
 
 
 @pytest.mark.parametrize(("status", "body"), FAILURES)
@@ -180,12 +174,11 @@ def test_each_failure_gets_its_own_message(api, status, body, heading):
     [message] = alerts(lookup())
 
     assert message.startswith(heading), message
-    assert "Partial results" not in message  # the batch tab's copy; nothing partial is shown here
+    assert "Partial results" not in message
 
 
 @pytest.mark.parametrize("resolution_status", ["not_found", "ambiguous"])
 def test_unresolved_query_reads_as_nothing_to_assess(api, resolution_status):
-    # The lookup still tries a query-mode assessment, which the API refuses with entity_not_resolved.
     resolved = not_found_resolution_item(0, query="Cozy Bear")["result"]
     resolved["resolution"]["status"] = resolution_status
     api.reply("entity_resolution", 200, resolved)
