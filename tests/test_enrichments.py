@@ -145,14 +145,15 @@ def test_observation_rows_carry_the_records_and_asns():
     [row] = infrastructure_rows(infrastructure_observations())
 
     assert row == {
-        "host": "evil.example",
-        "A": "203.0.113.7",
-        "AAAA": "2001:db8::7",
-        "CNAME": "edge.cdn.example",
-        "NS": "ns1.dns.example, ns2.dns.example",
-        "MX": "5 mail.evil.example",
-        "ASN": "64500 Example Hosting",
-        "observed_at": "2026-10-20T08:15:42.123456",
+        "host": "github.com",
+        "A": "140.82.114.4",
+        "AAAA": "",
+        "CNAME": "",
+        "NS": "ns-520.awsdns-01.net, dns1.p08.nsone.net, dns2.p08.nsone.net, dns3.p08.nsone.net, "
+              "dns4.p08.nsone.net, ns-1283.awsdns-32.org, ns-1707.awsdns-21.co.uk, ns-421.awsdns-52.com",
+        "MX": "0 github-com.mail.protection.outlook.com",
+        "ASN": "36459 GITHUB - GitHub, Inc.",
+        "observed_at": "2026-12-12T05:22:06.766351",
     }
 
 

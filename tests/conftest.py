@@ -472,24 +472,24 @@ def intel_search_body(items=None, *, query="ransomware targeting healthcare",
     }
 
 
-# Transcribed from GET /v2/capabilities responses captured on 2026-12-02 from a local Kyberis API build, with and
-# without enrichments, for an account with the infrastructure feed connected. operations is trimmed to two entries.
+# Captured from the hosted Kyberis API (dev) on 2026-12-14 for an account with the infrastructure feed
+# connected. operations is trimmed to two entries.
 _CAPTURED_CAPABILITIES = {'contract_version': '1',
- 'plan': 'pro',
- 'limits': {'plan_code': 'pro',
-            'display_name': 'Pro',
-            'batch_max_items': 50,
-            'requests_per_minute': 180,
-            'concurrent_request_limit': 15,
-            'concurrent_workflow_limit': 5},
+ 'plan': 'dev',
+ 'limits': {'plan_code': 'dev',
+            'display_name': 'Dev',
+            'batch_max_items': 5,
+            'requests_per_minute': 10,
+            'concurrent_request_limit': 2,
+            'concurrent_workflow_limit': 1},
  'operations': {'ioc_assessment': {'available': True,
                                    'required_scopes': ['read:assessments'],
                                    'credits_per_item': 6,
                                    'max_batch_items': None},
-                'assessments_batch': {'available': False,
+                'assessments_batch': {'available': True,
                                       'required_scopes': ['batch:assessments', 'read:assessments'],
                                       'credits_per_item': 8,
-                                      'max_batch_items': 50}},
+                                      'max_batch_items': 5}},
  'enrichments': {'infrastructure': {'description': 'DNS (A, AAAA, CNAME, NS, MX) and ASN observations for a '
                                                    "domain, IP or URL from the account's connected "
                                                    'infrastructure feed. They supplement the assessment and '
@@ -536,6 +536,8 @@ _CAPTURED_CAPABILITIES = {'contract_version': '1',
               'Enrichments are request options of the listed operation: send one only with that operation, '
               'its entity types and its batch support.']}
 
+# Captured on 2026-12-02 from a local build of the API release before enrichments, which no hosted
+# environment serves any more.
 _CAPTURED_OLDER_CAPABILITIES = {'contract_version': '1',
  'plan': 'pro',
  'limits': {'plan_code': 'pro',
@@ -577,27 +579,28 @@ def older_capabilities_body():
 
 
 def infrastructure_observations():
-    """Derived from the API schema, not captured: an ok result needs a live provider credential."""
-    return {
-        "status": "ok",
-        "feed_id": "cetus",
-        "observable": {"type": "domain", "value": "evil.example"},
-        "items": [
-            {
-                "host": "evil.example",
-                "observed_at": "2026-10-20T08:15:42.123456",
-                "certificate_seen_at": "2026-10-20T08:15:11",
-                "a": ["203.0.113.7"],
-                "aaaa": ["2001:db8::7"],
-                "cname": ["edge.cdn.example"],
-                "mx": ["5 mail.evil.example"],
-                "ns": ["ns1.dns.example", "ns2.dns.example"],
-                "asn": [{"asn": "64500", "owner": "Example Hosting", "country": "NL"}],
-                "record_id": "rec-1",
-                "certificate_record_id": "cert-1",
-            }
-        ],
-        "truncated": False,
-        "retrieved_at": "2026-12-02T07:09:40.123456+00:00",
-        "latency_ms": 512.4,
-    }
+    """Captured from the hosted Kyberis API (dev) on 2026-12-14 for github.com; items trimmed to one."""
+    return {'status': 'ok',
+     'feed_id': 'cetus',
+     'observable': {'type': 'domain', 'value': 'github.com'},
+     'items': [{'host': 'github.com',
+                'observed_at': '2026-12-12T05:22:06.766351',
+                'certificate_seen_at': '2026-12-12T05:21:49.253143',
+                'a': ['140.82.114.4'],
+                'aaaa': [],
+                'cname': [],
+                'mx': ['0 github-com.mail.protection.outlook.com'],
+                'ns': ['ns-520.awsdns-01.net',
+                       'dns1.p08.nsone.net',
+                       'dns2.p08.nsone.net',
+                       'dns3.p08.nsone.net',
+                       'dns4.p08.nsone.net',
+                       'ns-1283.awsdns-32.org',
+                       'ns-1707.awsdns-21.co.uk',
+                       'ns-421.awsdns-52.com'],
+                'asn': [{'asn': '36459', 'owner': 'GITHUB - GitHub, Inc.', 'country': 'US'}],
+                'record_id': 'b918b3b1-30ec-4430-99f4-28ddd2c59f87',
+                'certificate_record_id': '2b05c381-9a20-5abe-b97f-7149dc4b7077'}],
+     'truncated': False,
+     'retrieved_at': '2026-12-15T01:42:11.243935+00:00',
+     'latency_ms': 1430.463}
