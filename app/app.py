@@ -34,6 +34,7 @@ from kyberis_databricks import (
     load_credentials_from_env,
     new_run_id,
     read_intel_search,
+    recheck_enrichments,
 )
 from kyberis_databricks.auth import base_url_from_env
 
@@ -43,8 +44,6 @@ DEFAULT_OBJECTIVE = "Interactive threat investigation from the Kyberis Databrick
 
 ENTITY_TYPES = ["ip", "domain", "url", "hash", "email", "cve", "actor", "malware", "campaign"]
 
-ENRICHMENTS_RECHECK_SECONDS = 300
-ENRICHMENTS_RETRY_SECONDS = 60
 
 def _full_width() -> dict:
     """Kwargs that make a dataframe fill its container, on any allowed Streamlit.
@@ -133,20 +132,21 @@ def show_error(error: Exception) -> None:
 
 
 @st.cache_resource
-def get_discovery_client() -> KyberisClient:
-    return KyberisClient(KyberisClientConfig(base_url=base_url_from_env(), timeout_seconds=5, max_retries=0))
+def get_discovery_session() -> tuple[KyberisClient, BearerTokenSession]:
+    # Its own token session too: minting through the lookup client could hold the page for about a minute.
+    client = KyberisClient(KyberisClientConfig(base_url=base_url_from_env(), timeout_seconds=5, max_retries=0))
+    return client, BearerTokenSession(client, load_credentials_from_env())
 
 
 def get_enrichments():
-    fetched_at, enrichments = st.session_state.get("enrichments", (None, None))
-    transient = enrichments is None or any(item.unavailable_reason == "unavailable" for item in enrichments)
-    if fetched_at is None or time.monotonic() - fetched_at > (
-        ENRICHMENTS_RETRY_SECONDS if transient else ENRICHMENTS_RECHECK_SECONDS
-    ):
-        _, session, _ = get_session()
-        enrichments = fetch_enrichments(get_discovery_client(), session.auth_header)
-        st.session_state["enrichments"] = (time.monotonic(), enrichments)
-    return enrichments
+    client, session = get_discovery_session()
+    check = recheck_enrichments(
+        st.session_state.get("enrichments"),
+        lambda: fetch_enrichments(client, session.auth_header),
+        time.monotonic(),
+    )
+    st.session_state["enrichments"] = check
+    return check.enrichments
 
 
 if "run_id" not in st.session_state:

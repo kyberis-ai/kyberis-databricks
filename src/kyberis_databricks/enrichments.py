@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from typing import Any
 
 CAPABILITIES_ENDPOINT = "/v2/capabilities"
+RECHECK_SECONDS = 300
+RETRY_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,27 @@ def fetch_enrichments(client, auth_header: Callable[[], str]) -> list[Enrichment
     if response.status_code != 200:
         return None
     return read_enrichments(response.body)
+
+
+@dataclass(frozen=True)
+class EnrichmentCheck:
+    checked_at: float
+    enrichments: list[Enrichment] | None
+    failed: bool
+
+
+def recheck_enrichments(
+    last: EnrichmentCheck | None, fetch: Callable[[], list[Enrichment] | None], now: float
+) -> EnrichmentCheck:
+    """Discovery's answer, fetched again when due. A failed fetch keeps the last enrichments and retries sooner."""
+    if last is not None:
+        soon = last.failed or any(item.unavailable_reason == "unavailable" for item in last.enrichments or [])
+        if now - last.checked_at <= (RETRY_SECONDS if soon else RECHECK_SECONDS):
+            return last
+    fresh = fetch()
+    if fresh is None:
+        return EnrichmentCheck(now, last.enrichments if last else None, failed=True)
+    return EnrichmentCheck(now, fresh, failed=False)
 
 
 def infrastructure_rows(observations: Any) -> list[dict[str, Any]]:

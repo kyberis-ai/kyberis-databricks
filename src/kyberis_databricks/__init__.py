@@ -24,9 +24,11 @@ from .enrich import (
 from .enrichments import (
     OBSERVATION_STATUS_TEXT,
     Enrichment,
+    EnrichmentCheck,
     fetch_enrichments,
     infrastructure_rows,
     read_enrichments,
+    recheck_enrichments,
 )
 from .intel import (
     ENTITY_TYPE_LABELS,
@@ -57,9 +59,11 @@ __all__ = [
     "resolve_entities",
     "OBSERVATION_STATUS_TEXT",
     "Enrichment",
+    "EnrichmentCheck",
     "fetch_enrichments",
     "infrastructure_rows",
     "read_enrichments",
+    "recheck_enrichments",
     "ENTITY_TYPE_LABELS",
     "IntelCapsule",
     "IntelEntity",

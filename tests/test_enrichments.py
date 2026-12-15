@@ -11,7 +11,13 @@ from kyberis_databricks import (
     infrastructure_rows,
     read_enrichments,
 )
-from kyberis_databricks.enrichments import REASON_TEXT
+from kyberis_databricks.enrichments import (
+    REASON_TEXT,
+    RECHECK_SECONDS,
+    RETRY_SECONDS,
+    EnrichmentCheck,
+    recheck_enrichments,
+)
 
 
 def _header():
@@ -160,3 +166,58 @@ def test_observation_rows_carry_the_records_and_asns():
 @pytest.mark.parametrize("observations", [None, {}, {"items": "x"}, {"items": [None, "x"]}])
 def test_observations_without_items_give_no_rows(observations):
     assert infrastructure_rows(observations) == []
+
+
+class _Fetch:
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = 0
+
+    def __call__(self):
+        self.calls += 1
+        return self.answers.pop(0)
+
+
+def test_a_check_is_reused_until_the_recheck_interval_passes():
+    enrichments = read_enrichments(capabilities_body())
+    fetch = _Fetch(enrichments)
+    first = recheck_enrichments(None, fetch, now=0)
+
+    assert recheck_enrichments(first, fetch, now=RECHECK_SECONDS) is first
+    assert fetch.calls == 1
+
+
+def test_a_failed_recheck_keeps_the_last_enrichments_and_retries_sooner():
+    good = read_enrichments(capabilities_body())
+    not_subscribed = infrastructure_enrichment(available=False, unavailable_reason="not_subscribed")
+    fresh = read_enrichments(capabilities_body(not_subscribed))
+    fetch = _Fetch(good, None, fresh)
+    first = recheck_enrichments(None, fetch, now=0)
+
+    failed = recheck_enrichments(first, fetch, now=RECHECK_SECONDS + 1)
+    assert failed == EnrichmentCheck(RECHECK_SECONDS + 1, good, failed=True)
+    assert recheck_enrichments(failed, fetch, now=RECHECK_SECONDS + 1 + RETRY_SECONDS) is failed
+
+    recovered = recheck_enrichments(failed, fetch, now=RECHECK_SECONDS + 2 + RETRY_SECONDS)
+    assert recovered.enrichments == fresh and not recovered.failed
+    assert fetch.calls == 3
+
+
+def test_discovery_that_never_succeeded_offers_nothing_and_retries_sooner():
+    fetch = _Fetch(None, None)
+    failed = recheck_enrichments(None, fetch, now=0)
+
+    assert failed.enrichments is None and failed.failed
+    assert recheck_enrichments(failed, fetch, now=RETRY_SECONDS) is failed
+    recheck_enrichments(failed, fetch, now=RETRY_SECONDS + 1)
+    assert fetch.calls == 2
+
+
+def test_a_transient_unavailable_reason_is_retried_sooner():
+    entry = infrastructure_enrichment(available=False, unavailable_reason="unavailable")
+    unavailable = read_enrichments(capabilities_body(entry))
+    fetch = _Fetch(unavailable, unavailable)
+    first = recheck_enrichments(None, fetch, now=0)
+
+    recheck_enrichments(first, fetch, now=RETRY_SECONDS + 1)
+    assert fetch.calls == 2

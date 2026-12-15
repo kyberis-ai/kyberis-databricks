@@ -68,8 +68,9 @@ and asks again every few minutes:
   tab, and its results appear under the assessment.
 - An unavailable one shows a one-line reason instead (for example, the feed
   isn't connected or its credential isn't saved).
-- If discovery fails, the tab says so and lookups run without enrichments.
-  An API older than enrichments simply offers none.
+- If discovery fails, the tab keeps the last answer it had. Before any answer,
+  it says so and lookups run without enrichments. An API older than
+  enrichments simply offers none.
 
 Enrichments run on single lookups only: the **Batch enrichment** tab and the
 notebook helpers don't include them. The app sends only the request options it
