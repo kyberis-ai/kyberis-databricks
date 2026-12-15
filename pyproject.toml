@@ -13,7 +13,7 @@ dependencies = []
 app = ["streamlit>=1.38,<2"]
 
 [dependency-groups]
-dev = ["pytest>=8.3.0"]
+dev = ["pytest>=8.3.0", "streamlit>=1.38,<2"]
 
 [build-system]
 requires = ["hatchling>=1.24.0"]

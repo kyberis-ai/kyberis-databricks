@@ -74,6 +74,12 @@ ASSESSMENT_TOOL_BY_TYPE = {
 }
 
 
+class KyberisAPIResponseError(RuntimeError):
+    def __init__(self, status_code: int, detail: str):
+        self.status_code = status_code
+        super().__init__(f"HTTP {status_code}" + (f": {detail}" if detail else ""))
+
+
 def _count(number: int, noun: str) -> str:
     """``1 capsule`` / ``2 capsules`` -- "capsule(s)" in a shipped UI reads as unfinished."""
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
@@ -107,9 +113,24 @@ def call(tool_name: str, args: dict, *, stage: str, step_id: str):
         ),
     }
     response = client.call_tool(tool_by_name(tool_name), args, auth_header=session.auth_header())
+    if 200 <= response.status_code < 300:
+        return response
+
+    body = response.body if isinstance(response.body, dict) else {}
+    message = str(body.get("message") or body.get("error") or body.get("detail") or "").strip()
+    code = str(body.get("error_code") or body.get("reason") or "").strip()
+    detail = f"{message} ({code})" if message and code and code != message else message or code
+    markers = " ".join(str(body.get(key) or "") for key in ("error_code", "message", "reason"))
+    if response.status_code == 402 or (
+        response.status_code == 403 and ("plan_limit" in markers or "batch_limit" in markers)
+    ):
+        raise KyberisAPIResponseError(response.status_code, detail)
     if response.status_code in (401, 403):
-        raise KyberisAuthError(f"The Kyberis API rejected the app credentials (HTTP {response.status_code}).")
-    return response
+        raise KyberisAuthError(
+            f"The Kyberis API rejected the app credentials (HTTP {response.status_code})."
+            + (f" API said: {detail}" if detail else "")
+        )
+    raise KyberisAPIResponseError(response.status_code, detail)
 
 
 def show_error(error: Exception) -> None:
@@ -120,6 +141,13 @@ def show_error(error: Exception) -> None:
         )
     elif isinstance(error, KyberisPlanLimitError):
         st.warning(f"**Kyberis plan limit reached.** {error} Partial results are shown below.")
+    elif isinstance(error, KyberisAPIResponseError):
+        if error.status_code == 429:
+            st.warning(f"**Kyberis API rate limit reached.** {error}")
+        elif error.status_code in (402, 403):
+            st.warning(f"**Kyberis plan limit reached.** {error}")
+        else:
+            st.error(f"**Kyberis API error.** {error}")
     elif isinstance(error, KyberisClientError):
         st.error(
             f"**Kyberis API unreachable.** {error}\n\n"
