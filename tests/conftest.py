@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 from kyberis_core import KyberisClientError
 from kyberis_core.client import RequestResult
@@ -468,3 +470,137 @@ def intel_search_body(items=None, *, query="ransomware targeting healthcare",
             "warnings": list(warnings or []),
         },
     }
+
+
+# Captured from the hosted Kyberis API (dev) on 2026-12-14 for an account with the infrastructure feed
+# connected. operations is trimmed to two entries.
+_CAPTURED_CAPABILITIES = {'contract_version': '1',
+ 'plan': 'dev',
+ 'limits': {'plan_code': 'dev',
+            'display_name': 'Dev',
+            'batch_max_items': 5,
+            'requests_per_minute': 10,
+            'concurrent_request_limit': 2,
+            'concurrent_workflow_limit': 1},
+ 'operations': {'ioc_assessment': {'available': True,
+                                   'required_scopes': ['read:assessments'],
+                                   'credits_per_item': 6,
+                                   'max_batch_items': None},
+                'assessments_batch': {'available': True,
+                                      'required_scopes': ['batch:assessments', 'read:assessments'],
+                                      'credits_per_item': 8,
+                                      'max_batch_items': 5}},
+ 'enrichments': {'infrastructure': {'description': 'DNS (A, AAAA, CNAME, NS, MX) and ASN observations for a '
+                                                   "domain, IP or URL from the account's connected "
+                                                   'infrastructure feed. They supplement the assessment and '
+                                                   'never change its priority, confidence or rationale.',
+                                    'feed_id': 'cetus',
+                                    'operation': 'ioc_assessment',
+                                    'method': 'POST',
+                                    'request_options': {'include': ['infrastructure']},
+                                    'entity_types': ['domain', 'ip', 'url'],
+                                    'batch': False,
+                                    'additional_credits_per_item': 0,
+                                    'result_field': 'infrastructure_observations',
+                                    'result_statuses': ['ok',
+                                                        'no_match',
+                                                        'not_connected',
+                                                        'not_applicable',
+                                                        'timeout',
+                                                        'unavailable',
+                                                        'credential_rejected',
+                                                        'rate_limited'],
+                                    'limitations': ['Single assessments only: batch assessments ignore the '
+                                                    'option.',
+                                                    'Each assessment makes one live call to the provider '
+                                                    "with the account's connected credential, subject to the "
+                                                    "provider's limits.",
+                                                    'Discovery checks that a credential is saved, not that '
+                                                    'it works: credential_rejected reports a credential the '
+                                                    'provider refused, and unavailable a lookup Kyberis '
+                                                    "couldn't run.",
+                                                    'Each observation is a DNS snapshot taken when a domain '
+                                                    'appeared in a certificate-transparency log, so finding '
+                                                    "none doesn't mean the indicator is safe."],
+                                    'available': True,
+                                    'unavailable_reason': None,
+                                    'endpoint': '/v2/ioc-assessments',
+                                    'required_scopes': ['read:assessments']}},
+ 'discovery_credits': 0,
+ 'guidance': ['Snapshot of the current account and credential; authorization is rechecked on each operation.',
+              'Batch costs are per submitted item, including mixed assessment batches; inspect every item '
+              'result.',
+              'Discovery consumes no credits but is subject to account request rate limits.',
+              'No automatic retry: timeouts may have consumed credits. Retry-After is a minimum delay, not '
+              'permission to replay.',
+              'Enrichments are request options of the listed operation: send one only with that operation, '
+              'its entity types and its batch support.']}
+
+# Captured on 2026-12-02 from a local build of the API release before enrichments, which no hosted
+# environment serves any more.
+_CAPTURED_OLDER_CAPABILITIES = {'contract_version': '1',
+ 'plan': 'pro',
+ 'limits': {'plan_code': 'pro',
+            'display_name': 'Pro',
+            'batch_max_items': 50,
+            'requests_per_minute': 180,
+            'concurrent_request_limit': 15,
+            'concurrent_workflow_limit': 5},
+ 'operations': {'ioc_assessment': {'available': True,
+                                   'required_scopes': ['read:assessments'],
+                                   'credits_per_item': 6,
+                                   'max_batch_items': None},
+                'assessments_batch': {'available': False,
+                                      'required_scopes': ['batch:assessments', 'read:assessments'],
+                                      'credits_per_item': 8,
+                                      'max_batch_items': 50}},
+ 'discovery_credits': 0,
+ 'guidance': ['Snapshot of the current account and credential; authorization is rechecked on each operation.',
+              'Batch costs are per submitted item, including mixed assessment batches; inspect every item '
+              'result.',
+              'Discovery consumes no credits but is subject to account request rate limits.',
+              'No automatic retry: timeouts may have consumed credits. Retry-After is a minimum delay, not '
+              'permission to replay.']}
+
+
+def infrastructure_enrichment(**overrides):
+    return {**copy.deepcopy(_CAPTURED_CAPABILITIES["enrichments"]["infrastructure"]), **overrides}
+
+
+def capabilities_body(infrastructure=None):
+    body = copy.deepcopy(_CAPTURED_CAPABILITIES)
+    if infrastructure is not None:
+        body["enrichments"] = {"infrastructure": infrastructure}
+    return body
+
+
+def older_capabilities_body():
+    return copy.deepcopy(_CAPTURED_OLDER_CAPABILITIES)
+
+
+def infrastructure_observations():
+    """Captured from the hosted Kyberis API (dev) on 2026-12-14 for github.com; items trimmed to one."""
+    return {'status': 'ok',
+     'feed_id': 'cetus',
+     'observable': {'type': 'domain', 'value': 'github.com'},
+     'items': [{'host': 'github.com',
+                'observed_at': '2026-12-12T05:22:06.766351',
+                'certificate_seen_at': '2026-12-12T05:21:49.253143',
+                'a': ['140.82.114.4'],
+                'aaaa': [],
+                'cname': [],
+                'mx': ['0 github-com.mail.protection.outlook.com'],
+                'ns': ['ns-520.awsdns-01.net',
+                       'dns1.p08.nsone.net',
+                       'dns2.p08.nsone.net',
+                       'dns3.p08.nsone.net',
+                       'dns4.p08.nsone.net',
+                       'ns-1283.awsdns-32.org',
+                       'ns-1707.awsdns-21.co.uk',
+                       'ns-421.awsdns-52.com'],
+                'asn': [{'asn': '36459', 'owner': 'GITHUB - GitHub, Inc.', 'country': 'US'}],
+                'record_id': 'b918b3b1-30ec-4430-99f4-28ddd2c59f87',
+                'certificate_record_id': '2b05c381-9a20-5abe-b97f-7149dc4b7077'}],
+     'truncated': False,
+     'retrieved_at': '2026-12-15T01:42:11.243935+00:00',
+     'latency_ms': 1430.463}

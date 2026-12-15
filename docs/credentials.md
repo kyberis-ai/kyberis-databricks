@@ -10,7 +10,8 @@ all of those are readable by other users or end up in logs/exports.
 Create an API key in the Kyberis dashboard (Settings → API keys). You get a
 `key id` and a `secret`. The integration needs the standard customer read
 scopes (resolution, evidence, relationships, intel, assessments, batch);
-the default key scopes cover this.
+the default key scopes cover this. Opt-in enrichments need no extra scope or
+credential here: the feed's credential is saved on the Kyberis account.
 
 ## Store it in a secret scope
 
