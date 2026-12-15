@@ -105,11 +105,19 @@ def get_session() -> tuple[KyberisClient, BearerTokenSession, str]:
 
 
 class KyberisAPIError(RuntimeError):
-    """A non-2xx answer to a lookup or intel search call. ``kind`` is rate_limit, plan_limit or error."""
+    """A non-2xx answer to a lookup or intel search call."""
 
-    def __init__(self, message: str, kind: str):
-        super().__init__(message)
-        self.kind = kind
+
+class KyberisRateLimitError(KyberisAPIError):
+    pass
+
+
+class KyberisPlanDeniedError(KyberisAPIError):
+    """A 402, or a plan-limit 403. Unlike batch's KyberisPlanLimitError, there are no partial rows to show."""
+
+
+class KyberisNotResolvedError(KyberisAPIError):
+    """A query-mode assessment the API couldn't resolve to one entity: an empty answer, not a fault."""
 
 
 def call(tool_name: str, args: dict, *, stage: str, step_id: str):
@@ -129,17 +137,22 @@ def call(tool_name: str, args: dict, *, stage: str, step_id: str):
     if 200 <= status < 300:
         return response
     body = response.body if isinstance(response.body, dict) else {}
-    detail = str(body.get("error_code") or body.get("message") or "").strip()
+    code = str(body.get("error_code") or body.get("message") or "").strip()
+    # A validation 400's error_code only says the request was invalid; its first detail says what to fix.
+    details = body.get("details") if isinstance(body.get("details"), list) else []
+    hint = details[0].get("msg") if details and isinstance(details[0], dict) else None
+    detail = ": ".join(str(part) for part in (code, hint) if part)
     message = f"{tool_name} returned HTTP {status}" + (f" ({detail})." if detail else ".")
     markers = " ".join(str(body.get(key) or "") for key in ("error_code", "message", "reason"))
-    # Status before body: a 429 also says plan_limit_exceeded, and it means wait, not upgrade.
     if status == 429:
-        raise KyberisAPIError(message, "rate_limit")
+        raise KyberisRateLimitError(message)
     if status == 402 or (status == 403 and "plan_limit" in markers):
-        raise KyberisAPIError(message, "plan_limit")
+        raise KyberisPlanDeniedError(message)
     if status in (401, 403):
         raise KyberisAuthError(f"The Kyberis API rejected the app credentials (HTTP {status}).")
-    raise KyberisAPIError(message, "error")
+    if code == "entity_not_resolved":
+        raise KyberisNotResolvedError(message)
+    raise KyberisAPIError(message)
 
 
 def show_error(error: Exception) -> None:
@@ -148,10 +161,12 @@ def show_error(error: Exception) -> None:
             f"**Credential problem.** {error}\n\n"
             "A workspace admin can fix the app's secret resources — see docs/credentials.md."
         )
-    elif isinstance(error, KyberisAPIError) and error.kind == "rate_limit":
+    elif isinstance(error, KyberisRateLimitError):
         st.warning(f"**Kyberis rate limit reached.** {error} Wait a minute, then try again.")
-    elif isinstance(error, KyberisAPIError) and error.kind == "plan_limit":
+    elif isinstance(error, KyberisPlanDeniedError):
         st.warning(f"**Kyberis plan limit reached.** {error} The account's plan or credits don't cover this call.")
+    elif isinstance(error, KyberisNotResolvedError):
+        st.info(f"**Nothing to assess.** {error} The query didn't resolve to a single entity.")
     elif isinstance(error, KyberisAPIError):
         st.error(f"**Kyberis API error.** {error}")
     elif isinstance(error, KyberisPlanLimitError):

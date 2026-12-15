@@ -1,8 +1,4 @@
-"""The Streamlit app's Indicator lookup and Intel search tabs, run headless through AppTest.
-
-A failed API call has to read as a failure: before this, any status other than 401/403 was drawn as an empty
-result, so an analyst could not tell an outage or a rate limit from "nothing found".
-"""
+"""The Streamlit app's Indicator lookup and Intel search tabs, run headless through AppTest."""
 
 from __future__ import annotations
 
@@ -11,7 +7,14 @@ from pathlib import Path
 import kyberis_core
 import pytest
 import streamlit as st
-from conftest import capabilities_body, intel_search_body, ok_assessment_item, ok_resolution_item, token_body
+from conftest import (
+    capabilities_body,
+    intel_search_body,
+    not_found_resolution_item,
+    ok_assessment_item,
+    ok_resolution_item,
+    token_body,
+)
 from kyberis_core.client import RequestResult
 from kyberis_databricks.auth import TOKEN_ENDPOINT
 from streamlit.testing.v1 import AppTest
@@ -25,7 +28,7 @@ INTEL_FIELD = "Topic, campaign, or question"
 BAD_REQUEST = {
     "message": "Invalid request body",
     "error_code": "invalid_request_body",
-    "details": [{"type": "string_too_long", "loc": ["body", "query"], "msg": "String should have at most 512 characters"}],
+    "details": [{"type": "string_too_long", "loc": ["body", "query"], "msg": "String should have at most 1024 characters"}],
     "status_code": 400,
 }
 RATE_LIMITED = {
@@ -56,6 +59,7 @@ PLAN_DENIED = {
     "status_code": 403,
 }
 UNAUTHORIZED = {"message": "Unauthorized", "error_code": "unauthorized", "status_code": 401}
+NOT_RESOLVED = {"message": "entity_not_resolved", "error_code": "entity_not_resolved", "status_code": 400}
 MISSING_SCOPE = {"message": "Forbidden", "error_code": "insufficient_scope", "required_scopes": ["intel:read"], "status_code": 403}
 
 FAILURES = [(400, BAD_REQUEST), (429, RATE_LIMITED), (500, SERVER_ERROR)]
@@ -161,7 +165,12 @@ def test_failed_assessment_keeps_the_resolution_and_draws_no_assessment(api):
         (402, CREDITS_EXHAUSTED, "**Kyberis plan limit reached.** entity_resolution returned HTTP 402 (credit_exhausted)."),
         (403, PLAN_DENIED, "**Kyberis plan limit reached.** entity_resolution returned HTTP 403 (plan_capability_denied)."),
         (429, RATE_LIMITED, "**Kyberis rate limit reached.** entity_resolution returned HTTP 429 (rate_limit_exceeded)."),
-        (400, BAD_REQUEST, "**Kyberis API error.** entity_resolution returned HTTP 400 (invalid_request_body)."),
+        (
+            400,
+            BAD_REQUEST,
+            "**Kyberis API error.** entity_resolution returned HTTP 400"
+            " (invalid_request_body: String should have at most 1024 characters).",
+        ),
         (500, SERVER_ERROR, "**Kyberis API error.** entity_resolution returned HTTP 500."),
     ],
 )
@@ -172,6 +181,24 @@ def test_each_failure_gets_its_own_message(api, status, body, heading):
 
     assert message.startswith(heading), message
     assert "Partial results" not in message  # the batch tab's copy; nothing partial is shown here
+
+
+@pytest.mark.parametrize("resolution_status", ["not_found", "ambiguous"])
+def test_unresolved_query_reads_as_nothing_to_assess(api, resolution_status):
+    # The lookup still tries a query-mode assessment, which the API refuses with entity_not_resolved.
+    resolved = not_found_resolution_item(0, query="Cozy Bear")["result"]
+    resolved["resolution"]["status"] = resolution_status
+    api.reply("entity_resolution", 200, resolved)
+    api.reply("threat_assessment", 400, NOT_RESOLVED)
+
+    app = lookup("Cozy Bear")
+
+    assert not alerts(app)
+    assert any(
+        element.value.startswith("**Nothing to assess.** threat_assessment returned HTTP 400 (entity_not_resolved).")
+        for element in app.info
+    ), [element.value for element in app.info]
+    assert [metric.label for metric in app.metric] == ["Resolution", "Entity type", "Canonical", "Confidence"]
 
 
 def test_successful_lookup_draws_resolution_and_assessment(api):
