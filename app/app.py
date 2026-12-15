@@ -104,6 +104,14 @@ def get_session() -> tuple[KyberisClient, BearerTokenSession, str]:
     return client, BearerTokenSession(client, credentials), base_url
 
 
+class KyberisAPIError(RuntimeError):
+    """A non-2xx answer to a lookup or intel search call. ``kind`` is rate_limit, plan_limit or error."""
+
+    def __init__(self, message: str, kind: str):
+        super().__init__(message)
+        self.kind = kind
+
+
 def call(tool_name: str, args: dict, *, stage: str, step_id: str):
     client, session, _ = get_session()
     args = {
@@ -117,9 +125,21 @@ def call(tool_name: str, args: dict, *, stage: str, step_id: str):
         ),
     }
     response = client.call_tool(tool_by_name(tool_name), args, auth_header=session.auth_header())
-    if response.status_code in (401, 403):
-        raise KyberisAuthError(f"The Kyberis API rejected the app credentials (HTTP {response.status_code}).")
-    return response
+    status = response.status_code
+    if 200 <= status < 300:
+        return response
+    body = response.body if isinstance(response.body, dict) else {}
+    detail = str(body.get("error_code") or body.get("message") or "").strip()
+    message = f"{tool_name} returned HTTP {status}" + (f" ({detail})." if detail else ".")
+    markers = " ".join(str(body.get(key) or "") for key in ("error_code", "message", "reason"))
+    # Status before body: a 429 also says plan_limit_exceeded, and it means wait, not upgrade.
+    if status == 429:
+        raise KyberisAPIError(message, "rate_limit")
+    if status == 402 or (status == 403 and "plan_limit" in markers):
+        raise KyberisAPIError(message, "plan_limit")
+    if status in (401, 403):
+        raise KyberisAuthError(f"The Kyberis API rejected the app credentials (HTTP {status}).")
+    raise KyberisAPIError(message, "error")
 
 
 def show_error(error: Exception) -> None:
@@ -128,6 +148,12 @@ def show_error(error: Exception) -> None:
             f"**Credential problem.** {error}\n\n"
             "A workspace admin can fix the app's secret resources — see docs/credentials.md."
         )
+    elif isinstance(error, KyberisAPIError) and error.kind == "rate_limit":
+        st.warning(f"**Kyberis rate limit reached.** {error} Wait a minute, then try again.")
+    elif isinstance(error, KyberisAPIError) and error.kind == "plan_limit":
+        st.warning(f"**Kyberis plan limit reached.** {error} The account's plan or credits don't cover this call.")
+    elif isinstance(error, KyberisAPIError):
+        st.error(f"**Kyberis API error.** {error}")
     elif isinstance(error, KyberisPlanLimitError):
         st.warning(f"**Kyberis plan limit reached.** {error} Partial results are shown below.")
     elif isinstance(error, KyberisClientError):
