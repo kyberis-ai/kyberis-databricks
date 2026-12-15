@@ -1,0 +1,20 @@
+# Kyberis colours, matching the web app. Streamlit reads this from the directory the app
+# starts in, which on Databricks Apps is the repo root.
+[theme]
+base = "dark"
+primaryColor = "#34e0d4"
+backgroundColor = "#0d1220"
+secondaryBackgroundColor = "#1d2839"
+textColor = "#f2f7fc"
+borderColor = "#2e3d53"
+linkColor = "#5b8cff"
+baseRadius = "10px"
+buttonRadius = "10px"
+showWidgetBorder = true
+dataframeHeaderBackgroundColor = "#131b2c"
+dataframeBorderColor = "#2e3d53"
+
+[theme.sidebar]
+backgroundColor = "#060e1a"
+secondaryBackgroundColor = "#131b2c"
+borderColor = "#2e3d53"

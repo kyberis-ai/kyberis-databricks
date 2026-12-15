@@ -38,7 +38,15 @@ from kyberis_databricks import (
 )
 from kyberis_databricks.auth import base_url_from_env
 
-st.set_page_config(page_title="Kyberis Threat Intelligence", page_icon="🛡️", layout="wide")
+STATIC = Path(__file__).resolve().parent / "static"
+
+st.set_page_config(page_title="Kyberis Threat Intelligence", page_icon=str(STATIC / "kyberis-shield.png"), layout="wide")
+st.logo(str(STATIC / "kyberis-logo.png"), size="large", icon_image=str(STATIC / "kyberis-shield.png"))
+# The theme can't set button text colour: dark text on the Kyberis gradient keeps primary buttons readable.
+st.html(
+    "<style>[data-testid^='stBaseButton-primary']"
+    "{background:linear-gradient(135deg,#34e0d4,#5b8cff);color:#060e1a;border:none}</style>"
+)
 
 DEFAULT_OBJECTIVE = "Interactive threat investigation from the Kyberis Databricks app"
 
@@ -152,7 +160,7 @@ def get_enrichments():
 if "run_id" not in st.session_state:
     st.session_state["run_id"] = new_run_id("app")
 
-st.title("🛡️ Kyberis Threat Intelligence")
+st.title("Kyberis Threat Intelligence")
 
 try:
     _, _, active_base_url = get_session()
