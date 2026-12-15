@@ -16,6 +16,7 @@ from conftest import (
 from kyberis_core.client import RequestResult
 from kyberis_databricks.auth import TOKEN_ENDPOINT
 from streamlit.testing.v1 import AppTest
+from streamlit.testing.v1.element_tree import Tab
 
 APP = str(Path(__file__).resolve().parent.parent / "app" / "app.py")
 LOOKUP_FIELD = "Indicator, CVE, actor, malware, or campaign"
@@ -91,40 +92,40 @@ def api(monkeypatch):
     st.cache_resource.clear()
 
 
-def submit(field: str, value: str, button: str) -> AppTest:
+def submit(tab_label: str, field: str, value: str, button: str) -> Tab:
     app = AppTest.from_file(APP, default_timeout=30).run()
     next(element for element in app.text_input if element.label == field).input(value)
     next(element for element in app.button if element.label == button).click()
     app.run()
     assert not app.exception
-    return app
+    return next(tab for tab in app.tabs if tab.label == tab_label)
 
 
-def lookup(query: str = "185.220.101.4") -> AppTest:
-    return submit(LOOKUP_FIELD, query, "Investigate")
+def lookup(query: str = "185.220.101.4") -> Tab:
+    return submit("Indicator lookup", LOOKUP_FIELD, query, "Investigate")
 
 
-def intel_search(query: str = "ransomware targeting healthcare") -> AppTest:
-    return submit(INTEL_FIELD, query, "Search")
+def intel_search(query: str = "ransomware targeting healthcare") -> Tab:
+    return submit("Intel search", INTEL_FIELD, query, "Search")
 
 
-def alerts(app: AppTest) -> list[str]:
-    return [element.value for element in (*app.error, *app.warning)]
+def alerts(tab: Tab) -> list[str]:
+    return [element.value for element in (*tab.error, *tab.warning)]
 
 
-def expanders(app: AppTest) -> list[str]:
-    return [element.label for element in app.expander]
+def expanders(tab: Tab) -> list[str]:
+    return [element.label for element in tab.expander]
 
 
 @pytest.mark.parametrize(("status", "body"), FAILURES)
 def test_lookup_stops_with_the_status_when_resolution_fails(api, status, body):
     api.reply("entity_resolution", status, body)
 
-    app = lookup()
+    tab = lookup()
 
-    assert any(f"entity_resolution returned HTTP {status}" in text for text in alerts(app)), alerts(app)
-    assert not app.metric
-    assert "Resolution response" not in expanders(app)
+    assert any(f"entity_resolution returned HTTP {status}" in text for text in alerts(tab)), alerts(tab)
+    assert not tab.metric
+    assert "Resolution response" not in expanders(tab)
     assert api.tools == ["entity_resolution"]
 
 
@@ -132,48 +133,50 @@ def test_lookup_stops_with_the_status_when_resolution_fails(api, status, body):
 def test_intel_search_shows_the_status_instead_of_no_results(api, status, body):
     api.reply("intel_search", status, body)
 
-    app = intel_search()
+    tab = intel_search()
 
-    assert any(f"intel_search returned HTTP {status}" in text for text in alerts(app)), alerts(app)
-    assert not [element for element in app.info if "No intel capsules matched" in element.value]
-    assert not [element for element in app.caption if "capsule" in element.value]
-    assert "intel_search response" not in expanders(app)
+    assert any(f"intel_search returned HTTP {status}" in text for text in alerts(tab)), alerts(tab)
+    assert not tab.info
+    assert not [element for element in tab.caption if "capsule" in element.value]
+    assert "intel_search response" not in expanders(tab)
 
 
 def test_failed_assessment_keeps_the_resolution_and_draws_no_assessment(api):
     api.reply("entity_resolution", 200, ok_resolution_item(0, canonical_id="ip--185.220.101.4", entity_type="ip")["result"])
     api.reply("ioc_assessment", 500, SERVER_ERROR)
 
-    app = lookup()
+    tab = lookup()
 
-    assert [metric.label for metric in app.metric] == ["Resolution", "Entity type", "Canonical", "Confidence"]
-    assert alerts(app) == ["**Kyberis API error.** ioc_assessment returned HTTP 500."]
-    assert "ioc_assessment response" not in expanders(app)
+    assert [metric.label for metric in tab.metric] == ["Resolution", "Entity type", "Canonical", "Confidence"]
+    assert alerts(tab) == ["**Kyberis API error.** ioc_assessment returned HTTP 500."]
+    assert "ioc_assessment response" not in expanders(tab)
 
 
+@pytest.mark.parametrize(("search", "tool"), [(lookup, "entity_resolution"), (intel_search, "intel_search")], ids=["lookup", "intel"])
 @pytest.mark.parametrize(
     ("status", "body", "heading"),
     [
         (401, UNAUTHORIZED, "**Credential problem.** The Kyberis API rejected the app credentials (HTTP 401)."),
         (403, MISSING_SCOPE, "**Credential problem.** The Kyberis API rejected the app credentials (HTTP 403)."),
-        (402, CREDITS_EXHAUSTED, "**Kyberis plan limit reached.** entity_resolution returned HTTP 402 (credit_exhausted)."),
-        (403, PLAN_DENIED, "**Kyberis plan limit reached.** entity_resolution returned HTTP 403 (plan_capability_denied)."),
-        (429, RATE_LIMITED, "**Kyberis rate limit reached.** entity_resolution returned HTTP 429 (rate_limit_exceeded)."),
+        (402, CREDITS_EXHAUSTED, "**Kyberis plan limit reached.** {tool} returned HTTP 402 (credit_exhausted)."),
+        (403, PLAN_DENIED, "**Kyberis plan limit reached.** {tool} returned HTTP 403 (plan_capability_denied)."),
+        (429, RATE_LIMITED, "**Kyberis rate limit reached.** {tool} returned HTTP 429 (rate_limit_exceeded)."),
         (
             400,
             BAD_REQUEST,
-            "**Kyberis API error.** entity_resolution returned HTTP 400"
+            "**Kyberis API error.** {tool} returned HTTP 400"
             " (invalid_request_body: String should have at most 1024 characters).",
         ),
-        (500, SERVER_ERROR, "**Kyberis API error.** entity_resolution returned HTTP 500."),
+        (500, SERVER_ERROR, "**Kyberis API error.** {tool} returned HTTP 500."),
     ],
+    ids=["401", "403-scope", "402", "403-plan", "429", "400", "500"],
 )
-def test_each_failure_gets_its_own_message(api, status, body, heading):
-    api.reply("entity_resolution", status, body)
+def test_each_failure_gets_its_own_message(api, search, tool, status, body, heading):
+    api.reply(tool, status, body)
 
-    [message] = alerts(lookup())
+    [message] = alerts(search())
 
-    assert message.startswith(heading), message
+    assert message.startswith(heading.format(tool=tool)), message
     assert "Partial results" not in message
 
 
@@ -184,24 +187,24 @@ def test_unresolved_query_reads_as_nothing_to_assess(api, resolution_status):
     api.reply("entity_resolution", 200, resolved)
     api.reply("threat_assessment", 400, NOT_RESOLVED)
 
-    app = lookup("Cozy Bear")
+    tab = lookup("Cozy Bear")
 
-    assert not alerts(app)
+    assert not alerts(tab)
     assert any(
         element.value.startswith("**Nothing to assess.** threat_assessment returned HTTP 400 (entity_not_resolved).")
-        for element in app.info
-    ), [element.value for element in app.info]
-    assert [metric.label for metric in app.metric] == ["Resolution", "Entity type", "Canonical", "Confidence"]
+        for element in tab.info
+    ), [element.value for element in tab.info]
+    assert [metric.label for metric in tab.metric] == ["Resolution", "Entity type", "Canonical", "Confidence"]
 
 
 def test_successful_lookup_draws_resolution_and_assessment(api):
     api.reply("entity_resolution", 200, ok_resolution_item(0, canonical_id="ip--185.220.101.4", entity_type="ip")["result"])
     api.reply("ioc_assessment", 200, ok_assessment_item(0, ioc="185.220.101.4")["result"])
 
-    app = lookup()
+    tab = lookup()
 
-    assert not alerts(app)
-    assert {metric.label: metric.value for metric in app.metric} == {
+    assert not alerts(tab)
+    assert {metric.label: metric.value for metric in tab.metric} == {
         "Resolution": "resolved",
         "Entity type": "ip",
         "Canonical": "ip--185.220.101.4",
@@ -217,17 +220,17 @@ def test_successful_lookup_draws_resolution_and_assessment(api):
 def test_successful_intel_search_draws_capsules(api):
     api.reply("intel_search", 200, intel_search_body())
 
-    app = intel_search()
+    tab = intel_search()
 
-    assert not alerts(app)
-    assert "2 capsules." in [element.value for element in app.caption]
-    assert "intel_search response" in expanders(app)
+    assert not alerts(tab)
+    assert "2 capsules." in [element.value for element in tab.caption]
+    assert "intel_search response" in expanders(tab)
 
 
 def test_empty_intel_search_still_says_nothing_matched(api):
     api.reply("intel_search", 200, intel_search_body(items=[]))
 
-    app = intel_search()
+    tab = intel_search()
 
-    assert not alerts(app)
-    assert [element.value for element in app.info] == ["No intel capsules matched. Try a broader topic or a longer window."]
+    assert not alerts(tab)
+    assert [element.value for element in tab.info] == ["No intel capsules matched. Try a broader topic or a longer window."]
