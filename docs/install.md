@@ -64,8 +64,7 @@ tracked in `pyproject.toml` / `kyberis_databricks.__version__`.
 
 ```bash
 make test                      # hermetic pytest suite
-uv run --group dev --with 'streamlit>=1.50,<2' \
-  streamlit run app/app.py     # run the app locally
+uv run --group dev streamlit run app/app.py   # run the app locally
 ```
 
 Export `KYBERIS_API_KEY_ID`, `KYBERIS_API_KEY_SECRET`, and optionally

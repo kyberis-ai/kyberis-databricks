@@ -9,8 +9,8 @@ instead of opening a public issue.
 ## Development setup
 
 The project uses [uv](https://docs.astral.sh/uv/). The helper package and the
-vendored client are pure standard library, so there is nothing to install for
-the test suite beyond pytest.
+vendored client are pure standard library. The `dev` group adds pytest, plus
+Streamlit so the tests can run the app headless.
 
 ```bash
 make test    # hermetic pytest suite — no network, no Databricks runtime
@@ -21,7 +21,7 @@ To run the Streamlit app locally, export `KYBERIS_API_KEY_ID`,
 `KYBERIS_API_KEY_SECRET`, and optionally `KYBERIS_API_BASE_URL`, then:
 
 ```bash
-uv run --group dev --with 'streamlit>=1.38,<2' streamlit run app/app.py
+uv run --group dev streamlit run app/app.py
 ```
 
 CI runs the test suite on Python 3.10, 3.11, and 3.12 — 3.10 is the floor

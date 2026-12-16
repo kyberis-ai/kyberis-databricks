@@ -7,6 +7,7 @@ to workspace files.
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from pathlib import Path
@@ -104,6 +105,18 @@ def get_session() -> tuple[KyberisClient, BearerTokenSession, str]:
     return client, BearerTokenSession(client, credentials), base_url
 
 
+class KyberisAPIError(RuntimeError):
+    pass
+
+
+class KyberisRateLimitError(KyberisAPIError):
+    pass
+
+
+class KyberisNotResolvedError(RuntimeError):
+    pass
+
+
 def call(tool_name: str, args: dict, *, stage: str, step_id: str):
     client, session, _ = get_session()
     args = {
@@ -117,9 +130,42 @@ def call(tool_name: str, args: dict, *, stage: str, step_id: str):
         ),
     }
     response = client.call_tool(tool_by_name(tool_name), args, auth_header=session.auth_header())
-    if response.status_code in (401, 403):
-        raise KyberisAuthError(f"The Kyberis API rejected the app credentials (HTTP {response.status_code}).")
-    return response
+    status = response.status_code
+    if 200 <= status < 300:
+        return response
+    body = response.body if isinstance(response.body, dict) else {}
+    said = str(body.get("message") or "").strip()
+    code = str(body.get("error_code") or "").strip()
+    # The API's codes are snake_case; a message that isn't one is prose the analyst can read.
+    summary = said if said and not re.fullmatch(r"[a-z0-9_]+", said) else code or said
+    detail = "; ".join(part for part in (summary, *_problems(body)) if part)
+    message = f"{tool_name} returned HTTP {status}" + (f" ({detail})." if detail else ".")
+    if body.get("request_id"):
+        message += f" Request id: {body['request_id']}."
+    markers = " ".join(str(body.get(key) or "") for key in ("error_code", "message", "reason"))
+    if status == 429:
+        raise KyberisRateLimitError(message)
+    if status == 402 or (status == 403 and "plan_limit" in markers):
+        raise KyberisPlanLimitError(message, [])
+    if status in (401, 403):
+        raise KyberisAuthError(f"The Kyberis API rejected the app credentials (HTTP {status}).")
+    if code == "entity_not_resolved":
+        raise KyberisNotResolvedError(f"The assessment couldn't confirm the resolved entity. {message}")
+    raise KyberisAPIError(message)
+
+
+def _problems(body: dict) -> list[str]:
+    """What a rejected request has to fix: each invalid field with the reason, then any unknown fields."""
+    details = body.get("details") if isinstance(body.get("details"), list) else []
+    problems = []
+    for item in details:
+        if isinstance(item, dict) and item.get("msg"):
+            field = ".".join(str(part) for part in item.get("loc") or [] if part != "body")
+            problems.append(f"{field}: {item['msg']}" if field else str(item["msg"]))
+    unknown = body.get("unknown_fields")
+    if isinstance(unknown, list) and unknown:
+        problems.append(", ".join(str(name) for name in unknown))
+    return problems
 
 
 def show_error(error: Exception) -> None:
@@ -128,8 +174,15 @@ def show_error(error: Exception) -> None:
             f"**Credential problem.** {error}\n\n"
             "A workspace admin can fix the app's secret resources — see docs/credentials.md."
         )
+    elif isinstance(error, KyberisRateLimitError):
+        st.warning(f"**Kyberis rate limit reached.** {error} Wait a minute, then try again.")
+    elif isinstance(error, KyberisNotResolvedError):
+        st.info(f"**Nothing to assess.** {error}")
+    elif isinstance(error, KyberisAPIError):
+        st.error(f"**Kyberis API error.** {error}")
     elif isinstance(error, KyberisPlanLimitError):
-        st.warning(f"**Kyberis plan limit reached.** {error} Partial results are shown below.")
+        after = "Partial results are shown below." if error.rows else "The account's plan or credits don't cover this call."
+        st.warning(f"**Kyberis plan limit reached.** {error} {after}")
     elif isinstance(error, KyberisClientError):
         st.error(
             f"**Kyberis API unreachable.** {error}\n\n"
@@ -226,18 +279,19 @@ with lookup_tab:
             confidence = resolution.get("resolution_confidence", resolution.get("confidence"))
             column_d.metric("Confidence", f"{confidence:.2f}" if isinstance(confidence, (int, float)) else "—")
 
-            if resolution_status == "ambiguous":
-                st.info("Resolution is ambiguous — narrow the expected types and retry.")
             with st.expander("Resolution response"):
                 st.json(body)
 
+            canonical_id = str(resolution.get("canonical_id") or "")
+            if not (resolution_status == "resolved" and canonical_id and entity_type):
+                # Assessing by query would only re-run this resolution, over types the analyst may have ruled out.
+                narrow = " Narrow the expected types and retry." if resolution_status == "ambiguous" else ""
+                raise KyberisNotResolvedError(
+                    f"The query didn't resolve to a single entity (resolution returned {resolution_status}).{narrow}"
+                )
             assessment_tool = ASSESSMENT_TOOL_BY_TYPE.get(entity_type, "threat_assessment")
             with st.spinner(f"Running {assessment_tool}…"):
-                canonical_id = str(resolution.get("canonical_id") or "")
-                if resolution_status == "resolved" and canonical_id and entity_type:
-                    assessment_args = {"subject": {"entity_type": entity_type, "canonical_id": canonical_id}}
-                else:
-                    assessment_args = {"query": query.strip()}
+                assessment_args = {"subject": {"entity_type": entity_type, "canonical_id": canonical_id}}
                 applied = [enrichment for enrichment in chosen if enrichment.applies_to(assessment_tool, entity_type)]
                 if applied:
                     assessment_args["options"] = {"include": [enrichment.match.include for enrichment in applied]}
