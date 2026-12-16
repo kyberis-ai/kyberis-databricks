@@ -22,11 +22,29 @@ APP = str(Path(__file__).resolve().parent.parent / "app" / "app.py")
 LOOKUP_FIELD = "Indicator, CVE, actor, malware, or campaign"
 INTEL_FIELD = "Topic, campaign, or question"
 
+REQUEST_ID = "3f9c2a7be1d04c6f8a5e0b2d7c4f1e9a"
 BAD_REQUEST = {
     "message": "Invalid request body",
     "error_code": "invalid_request_body",
-    "details": [{"type": "string_too_long", "loc": ["body", "query"], "msg": "String should have at most 1024 characters"}],
+    "details": [
+        {"type": "string_too_long", "loc": ["body", "query"], "msg": "String should have at most 1024 characters"},
+        {"type": "literal_error", "loc": ["body", "expected_types", 0], "msg": "Input should be 'ip' or 'domain'"},
+    ],
     "status_code": 400,
+    "request_id": REQUEST_ID,
+}
+UNKNOWN_FIELDS = {
+    "message": "Unknown field(s) in request body",
+    "error_code": "unknown_fields",
+    "unknown_fields": ["window"],
+    "status_code": 400,
+    "request_id": REQUEST_ID,
+}
+SUBJECT_MISMATCH = {
+    "message": "subject.entity_type does not match canonical_id",
+    "error_code": "subject_entity_type_does_not_match_canonical_id",
+    "status_code": 400,
+    "request_id": REQUEST_ID,
 }
 RATE_LIMITED = {
     "message": "plan_limit_exceeded",
@@ -37,6 +55,7 @@ RATE_LIMITED = {
     "window_seconds": 60,
     "retry_after_seconds": 12,
     "status_code": 429,
+    "request_id": REQUEST_ID,
 }
 SERVER_ERROR = "Internal Server Error"
 CREDITS_EXHAUSTED = {
@@ -46,6 +65,7 @@ CREDITS_EXHAUSTED = {
     "requested_credits": 1,
     "available_credits": 0,
     "status_code": 402,
+    "request_id": REQUEST_ID,
 }
 PLAN_DENIED = {
     "message": "plan_limit_exceeded",
@@ -54,10 +74,32 @@ PLAN_DENIED = {
     "plan_code": "free",
     "capability": "intel_search",
     "status_code": 403,
+    "request_id": REQUEST_ID,
 }
-UNAUTHORIZED = {"message": "Unauthorized", "error_code": "unauthorized", "status_code": 401}
-NOT_RESOLVED = {"message": "entity_not_resolved", "error_code": "entity_not_resolved", "status_code": 400}
-MISSING_SCOPE = {"message": "Forbidden", "error_code": "insufficient_scope", "required_scopes": ["intel:read"], "status_code": 403}
+UNAUTHORIZED = {"message": "Unauthorized", "error_code": "unauthorized", "status_code": 401, "request_id": REQUEST_ID}
+NOT_RESOLVED = {
+    "message": "entity_not_resolved",
+    "error_code": "entity_not_resolved",
+    "resolution": {
+        "status": "not_found",
+        "input_mode": "subject",
+        "entity_type": None,
+        "canonical_id": None,
+        "canonical_name": None,
+        "resolution_confidence": None,
+        "candidates": [],
+    },
+    "status_code": 400,
+    "request_id": REQUEST_ID,
+}
+MISSING_SCOPE = {
+    "message": "Forbidden",
+    "error_code": "insufficient_scope",
+    "required_scopes": ["read:intel"],
+    "missing_scopes": ["read:intel"],
+    "status_code": 403,
+    "request_id": REQUEST_ID,
+}
 
 FAILURES = [(400, BAD_REQUEST), (429, RATE_LIMITED), (500, SERVER_ERROR)]
 
@@ -158,18 +200,30 @@ def test_failed_assessment_keeps_the_resolution_and_draws_no_assessment(api):
     [
         (401, UNAUTHORIZED, "**Credential problem.** The Kyberis API rejected the app credentials (HTTP 401)."),
         (403, MISSING_SCOPE, "**Credential problem.** The Kyberis API rejected the app credentials (HTTP 403)."),
-        (402, CREDITS_EXHAUSTED, "**Kyberis plan limit reached.** {tool} returned HTTP 402 (credit_exhausted)."),
-        (403, PLAN_DENIED, "**Kyberis plan limit reached.** {tool} returned HTTP 403 (plan_capability_denied)."),
-        (429, RATE_LIMITED, "**Kyberis rate limit reached.** {tool} returned HTTP 429 (rate_limit_exceeded)."),
+        (402, CREDITS_EXHAUSTED, f"**Kyberis plan limit reached.** {{tool}} returned HTTP 402 (credit_exhausted). Request id: {REQUEST_ID}."),
+        (403, PLAN_DENIED, f"**Kyberis plan limit reached.** {{tool}} returned HTTP 403 (plan_capability_denied). Request id: {REQUEST_ID}."),
+        (429, RATE_LIMITED, f"**Kyberis rate limit reached.** {{tool}} returned HTTP 429 (rate_limit_exceeded). Request id: {REQUEST_ID}."),
         (
             400,
             BAD_REQUEST,
-            "**Kyberis API error.** {tool} returned HTTP 400"
-            " (invalid_request_body: String should have at most 1024 characters).",
+            "**Kyberis API error.** {tool} returned HTTP 400 (Invalid request body;"
+            " query: String should have at most 1024 characters; expected_types.0: Input should be 'ip' or 'domain')."
+            f" Request id: {REQUEST_ID}.",
+        ),
+        (
+            400,
+            UNKNOWN_FIELDS,
+            f"**Kyberis API error.** {{tool}} returned HTTP 400 (Unknown field(s) in request body; window). Request id: {REQUEST_ID}.",
+        ),
+        (
+            400,
+            SUBJECT_MISMATCH,
+            "**Kyberis API error.** {tool} returned HTTP 400 (subject.entity_type does not match canonical_id)."
+            f" Request id: {REQUEST_ID}.",
         ),
         (500, SERVER_ERROR, "**Kyberis API error.** {tool} returned HTTP 500."),
     ],
-    ids=["401", "403-scope", "402", "403-plan", "429", "400", "500"],
+    ids=["401", "403-scope", "402", "403-plan", "429", "400", "400-unknown-fields", "400-derived-code", "500"],
 )
 def test_each_failure_gets_its_own_message(api, search, tool, status, body, heading):
     api.reply(tool, status, body)
@@ -181,20 +235,35 @@ def test_each_failure_gets_its_own_message(api, search, tool, status, body, head
 
 
 @pytest.mark.parametrize("resolution_status", ["not_found", "ambiguous"])
-def test_unresolved_query_reads_as_nothing_to_assess(api, resolution_status):
+def test_unresolved_query_says_nothing_to_assess_without_assessing(api, resolution_status):
     resolved = not_found_resolution_item(0, query="Cozy Bear")["result"]
     resolved["resolution"]["status"] = resolution_status
     api.reply("entity_resolution", 200, resolved)
-    api.reply("threat_assessment", 400, NOT_RESOLVED)
 
     tab = lookup("Cozy Bear")
 
     assert not alerts(tab)
-    assert any(
-        element.value.startswith("**Nothing to assess.** threat_assessment returned HTTP 400 (entity_not_resolved).")
-        for element in tab.info
-    ), [element.value for element in tab.info]
+    narrow = " Narrow the expected types and retry." if resolution_status == "ambiguous" else ""
+    assert [element.value for element in tab.info] == [
+        f"**Nothing to assess.** The query didn't resolve to a single entity. Resolution returned {resolution_status}.{narrow}"
+    ]
     assert [metric.label for metric in tab.metric] == ["Resolution", "Entity type", "Canonical", "Confidence"]
+    assert "Resolution response" in expanders(tab)
+    assert api.tools == ["entity_resolution"]
+
+
+def test_named_entity_the_assessment_cannot_confirm_reads_as_nothing_to_assess(api):
+    api.reply("entity_resolution", 200, ok_resolution_item(0, canonical_id="actor--apt29", entity_type="actor")["result"])
+    api.reply("actor_assessment", 400, NOT_RESOLVED)
+
+    tab = lookup("APT29")
+
+    assert not alerts(tab)
+    assert [element.value for element in tab.info] == [
+        "**Nothing to assess.** The query didn't resolve to a single entity."
+        f" actor_assessment returned HTTP 400 (entity_not_resolved). Request id: {REQUEST_ID}."
+    ]
+    assert api.tools == ["entity_resolution", "actor_assessment"]
 
 
 def test_successful_lookup_draws_resolution_and_assessment(api):
