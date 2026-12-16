@@ -150,7 +150,7 @@ def call(tool_name: str, args: dict, *, stage: str, step_id: str):
     if status in (401, 403):
         raise KyberisAuthError(f"The Kyberis API rejected the app credentials (HTTP {status}).")
     if code == "entity_not_resolved":
-        raise KyberisNotResolvedError(message)
+        raise KyberisNotResolvedError(f"The assessment couldn't confirm the resolved entity. {message}")
     raise KyberisAPIError(message)
 
 
@@ -177,7 +177,7 @@ def show_error(error: Exception) -> None:
     elif isinstance(error, KyberisRateLimitError):
         st.warning(f"**Kyberis rate limit reached.** {error} Wait a minute, then try again.")
     elif isinstance(error, KyberisNotResolvedError):
-        st.info(f"**Nothing to assess.** The query didn't resolve to a single entity. {error}")
+        st.info(f"**Nothing to assess.** {error}")
     elif isinstance(error, KyberisAPIError):
         st.error(f"**Kyberis API error.** {error}")
     elif isinstance(error, KyberisPlanLimitError):
@@ -286,7 +286,9 @@ with lookup_tab:
             if not (resolution_status == "resolved" and canonical_id and entity_type):
                 # Assessing by query would only re-run this resolution, over types the analyst may have ruled out.
                 narrow = " Narrow the expected types and retry." if resolution_status == "ambiguous" else ""
-                raise KyberisNotResolvedError(f"Resolution returned {resolution_status}.{narrow}")
+                raise KyberisNotResolvedError(
+                    f"The query didn't resolve to a single entity (resolution returned {resolution_status}).{narrow}"
+                )
             assessment_tool = ASSESSMENT_TOOL_BY_TYPE.get(entity_type, "threat_assessment")
             with st.spinner(f"Running {assessment_tool}…"):
                 assessment_args = {"subject": {"entity_type": entity_type, "canonical_id": canonical_id}}

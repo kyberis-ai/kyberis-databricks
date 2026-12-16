@@ -245,7 +245,7 @@ def test_unresolved_query_says_nothing_to_assess_without_assessing(api, resoluti
     assert not alerts(tab)
     narrow = " Narrow the expected types and retry." if resolution_status == "ambiguous" else ""
     assert [element.value for element in tab.info] == [
-        f"**Nothing to assess.** The query didn't resolve to a single entity. Resolution returned {resolution_status}.{narrow}"
+        f"**Nothing to assess.** The query didn't resolve to a single entity (resolution returned {resolution_status}).{narrow}"
     ]
     assert [metric.label for metric in tab.metric] == ["Resolution", "Entity type", "Canonical", "Confidence"]
     assert "Resolution response" in expanders(tab)
@@ -260,7 +260,7 @@ def test_named_entity_the_assessment_cannot_confirm_reads_as_nothing_to_assess(a
 
     assert not alerts(tab)
     assert [element.value for element in tab.info] == [
-        "**Nothing to assess.** The query didn't resolve to a single entity."
+        "**Nothing to assess.** The assessment couldn't confirm the resolved entity."
         f" actor_assessment returned HTTP 400 (entity_not_resolved). Request id: {REQUEST_ID}."
     ]
     assert api.tools == ["entity_resolution", "actor_assessment"]
